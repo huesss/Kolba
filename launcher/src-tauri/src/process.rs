@@ -537,7 +537,16 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_OBJECT_DIRECT", "1")
         .env("LARP_EARLY_DEPTH_RECOVER", "1")
         .env("LARP_BARRIER_MERGE", "1")
-        .env("LARP_PENDING_CLOSES", "64")
+        .env("LARP_COALESCE_LIST_BARRIERS", "1")
+        .env("LARP_COALESCE_SENDS", "1")
+        .env("LARP_COMPACT_SLABS", "1")
+        .env("LARP_ALLOCATOR_LOCAL", "1")
+        .env("LARP_GEOMETRY_CHUNK_KB", "256")
+        .env("LARP_OPT_RELEASE_HELD", "1")
+        .env("LARP_OPT_VIEW_MIRROR", "1")
+        .env("LARP_MMCSS_RELAY", "1")
+        .env("LARP_DSTORAGE_WORKERS", "3")
+        .env("LARP_PENDING_CLOSES", "32")
         .env(
             "LARP_SUBRENDER_WORKERS",
             launch.subrender_workers.to_string(),

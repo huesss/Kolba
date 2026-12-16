@@ -45,6 +45,7 @@ Kolba integrates an extensive set of engine, GPU, memory, and shader compiler op
 
 ## Release History
 
+- **`v0.3.1` (Experimental — Pre-release):** Tuned experimental engine defaults in launcher & presets (`LARP_LAZY_PIPELINES=1`, `LARP_COALESCE_LIST_BARRIERS=1`, `LARP_COALESCE_SENDS=1`, `LARP_COMPACT_SLABS=1`, `LARP_ALLOCATOR_LOCAL=1`, `LARP_GEOMETRY_CHUNK_KB=256`, `LARP_DSTORAGE_WORKERS=3`, `LARP_MMCSS_RELAY=1`, `subrender_workers=5`, RTX 4060 1440p preset updated to `0.45`).
 - **`v0.3.0` (Experimental — Pre-release):** Experimental optimized build with new `copyback` / `readbacks` / `buffers`, `host.rs`, `draw.rs`, `pipeline/host.rs`, and `larp-hle/settings.rs` optimizations (Series X on 8 GB RTX 4060 up to **28.46 FPS** avg, Series S `0.50` up to **28.91 FPS** avg), universal `x86-64-v3` binary, and fixed launcher self-updater (`kolba-launcher.exe` without duplicate `vodka-launcher.exe`).
 - **`v0.2.1` (Stable Release — Universal `x86-64-v3` R29):** Rebuilt `kolba.exe` with `-C target-cpu=x86-64-v3` (AVX2) so it runs on all modern Intel & AMD CPUs without AVX-512 (fixes `0xC000001D Illegal Instruction` on non-Zen4 CPUs).
 - **`v0.2.0` (Release — R29):** First full release based on the **R29** engine build (`barriers.rs`, `host.rs`, `draw.rs`, `detile_gpu.rs`, `heapfeed`, `frame.rs`, `dstorage`, `larp-shader` `bitcode`/`opt`/`lower` improvements), fixed GitHub self-updater (`kolba-win64.zip`), Inter Vercel/Stripe B&W launcher UI, and **Series X on 8 GB VRAM** capability.
