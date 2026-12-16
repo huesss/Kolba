@@ -795,6 +795,9 @@ pub(crate) struct HostPipeline {
     pub(crate) compute: bool,
     /// A mesh pipeline (graphics without vertex input).
     pub(crate) mesh: bool,
+    /// Alpha-blended graphics pipeline with depth writes disabled (smoke, fire,
+    /// particles, volumetric billboards, decals) — eligible for 2x2 Smart VRS.
+    pub(crate) blended_no_depth_write: bool,
     pub(crate) pso: ID3D12PipelineState,
     pub(crate) root: ID3D12RootSignature,
     /// Pre-cast `IUnknown` handles so `State::bind` skips COM `QueryInterface` per switch (`larpcity/larp#4234`).
@@ -1231,6 +1234,7 @@ impl HostPipeline {
                 bind_trace: BindTrace::new(name),
                 compute: true,
                 mesh: false,
+                blended_no_depth_write: false,
                 pso,
                 root,
                 pso_unk,
@@ -1313,6 +1317,8 @@ impl HostPipeline {
                 bind_trace: BindTrace::new(name),
                 compute: false,
                 mesh: true,
+                blended_no_depth_write: g.blend.RenderTarget[0].BlendEnable.as_bool()
+                    && g.depth.DepthWriteMask == D3D12_DEPTH_WRITE_MASK_ZERO,
                 pso,
                 root,
                 pso_unk,
@@ -1474,6 +1480,8 @@ impl HostPipeline {
             bind_trace: BindTrace::new(blob),
             compute: false,
             mesh: false,
+            blended_no_depth_write: g.blend.RenderTarget[0].BlendEnable.as_bool()
+                && g.depth.DepthWriteMask == D3D12_DEPTH_WRITE_MASK_ZERO,
             pso,
             root,
             pso_unk,

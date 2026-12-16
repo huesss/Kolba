@@ -560,6 +560,59 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, copies: &[Copy]) {
     }
 }
 
+/// Pending graphics-queue readbacks deferred from mid-frame submissions and
+/// flushed in one batch at `Host::present` (`LARP_BATCH_READBACKS`, default on).
+static PENDING_GFX: Mutex<Vec<Copy>> = Mutex::new(Vec::new());
+
+pub(super) fn batch_readbacks() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let enabled = *ON.get_or_init(|| {
+        std::env::var("LARP_BATCH_READBACKS")
+            .ok()
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+            .unwrap_or(true)
+    });
+    enabled && !crate::dlssfg::dlss_wanted()
+}
+
+/// Defers graphics-queue readback copies until `Host::present` so mid-frame
+/// submissions do not open separate `copies back behind the lists` tail lists
+/// and stall the graphics pipeline 9x/frame.
+pub(super) fn defer_gfx(copies: Vec<Copy>) {
+    if copies.is_empty() {
+        return;
+    }
+    let mut pending = PENDING_GFX.lock().unwrap_or_else(|e| e.into_inner());
+    for c in copies {
+        if let Some(existing) = pending.iter_mut().find(|e| Arc::ptr_eq(&e.rb, &c.rb) && Arc::ptr_eq(&e.shadow, &c.shadow)) {
+            let mut merged = std::mem::take(&mut existing.ranges);
+            merged.extend(c.ranges);
+            existing.ranges = joined(merged);
+            existing.buffer = c.buffer;
+        } else {
+            pending.push(c);
+        }
+    }
+}
+
+/// Flushes all deferred graphics-queue readback copies in a single UAV barrier
+/// + CopyBufferRegion batch inside `Host::present`'s graphics command list.
+pub(crate) fn flush_gfx(host_list: &HostList, list: &ID3D12GraphicsCommandList, frame: u64) {
+    let pending: Vec<Copy> = {
+        let mut guard = PENDING_GFX.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_empty() {
+            return;
+        }
+        std::mem::take(&mut *guard)
+    };
+    let live: Vec<Copy> = pending.into_iter().filter(|c| *c.rb.lock_alive()).collect();
+    if live.is_empty() {
+        return;
+    }
+    record(list, &live);
+    recorded(host_list, live, frame);
+}
+
 /// The list holding `copies` could not be recorded.
 pub(super) fn not_recorded(copies: &[Copy]) {
     add(NO_LIST, copies.len() as u64);

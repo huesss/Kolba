@@ -3683,9 +3683,10 @@ struct CardWork {
     taken: u32,
     /// Plans made and not done with (`Host::card_done`).
     out: u32,
-    /// The fetch inside flights ([`inflight_fetch`]), if it is on and was
-    /// made.
-    inflight: Option<CardInflight>,
+    /// The fetch inside flights ([`inflight_fetch`]), per host queue
+    /// (`GRAPHICS = 0`, `COMPUTE = 1`), so disjoint cross-queue `CardPlan`s
+    /// never contend on the shared ticket counter or slot ring.
+    inflight: [Option<CardInflight>; 2],
 }
 
 /// What the fetch inside flights needs ([`inflight_fetch`], [`CARD_FETCH`]).
@@ -4279,6 +4280,8 @@ struct CardPlan {
     /// The `CardInflight::landed` its [`CARD_FETCH`] was told: which of its
     /// tickets got a slot ([`inflight_gets_slot`]).
     inflight_landed: u32,
+    /// Host queue (`GRAPHICS = 0`, `COMPUTE = 1`) this plan runs on.
+    queue: usize,
 }
 
 /// What made a copy or fill step (`Step::Copy`, `Step::Fill`), for the
@@ -4801,12 +4804,12 @@ fn inflight_tickets_landed(plans: &[&CardPlan]) {
         return;
     };
     let dwords = (work.differs.2 / 4) as usize;
-    let Some(inflight) = work.inflight.as_mut() else {
-        return;
-    };
-    // SAFETY: the mapping of the tickets; these plans' fetches have run.
-    let table = unsafe { std::slice::from_raw_parts((inflight.table.1 as *const u32).add(1), dwords) };
     for plan in plans.iter().filter(|p| p.inflight) {
+        let Some(inflight) = work.inflight[plan.queue].as_mut() else {
+            continue;
+        };
+        // SAFETY: the mapping of the tickets; these plans' fetches have run.
+        let table = unsafe { std::slice::from_raw_parts((inflight.table.1 as *const u32).add(1), dwords) };
         for r in plan.ranges.iter().filter(|r| r.compared) {
             for p in 0..r.span.pieces {
                 if let Some(&k) = table.get((r.at + p) as usize)
@@ -4820,7 +4823,9 @@ fn inflight_tickets_landed(plans: &[&CardPlan]) {
     // Every flight still to land was sent after these: what fetches the old
     // way brought up to them concerns none of them.
     if let Some(last) = plans.iter().map(|p| p.sent_as).max() {
-        inflight.brought.retain(|b| b.3 > last);
+        for inflight in work.inflight.iter_mut().flatten() {
+            inflight.brought.retain(|b| b.3 > last);
+        }
     }
 }
 
@@ -5335,7 +5340,10 @@ fn meet(a: &Touch, b: &Touch) -> Shared {
             s.order = true;
         }
     }
-    if !a.card.is_empty() && !b.card.is_empty() {
+    // Per-queue CardInflight buffers + 128-byte aligned `differs` slices allow
+    // disjoint cross-queue CardPlans to overlap freely; only serialize when
+    // both queues actually compare the same shadow buffer.
+    if !a.card.is_disjoint(&b.card) {
         s.order = true;
     }
     // Order cross-queue ray-tracing structure/positions writes against any RT
@@ -9147,7 +9155,11 @@ impl Host {
                 fetched: None,
                 taken: 0,
                 out: 0,
-                inflight: if inflight_fetch() { self.make_card_inflight(RESULTS) } else { None },
+                inflight: if inflight_fetch() {
+                    [self.make_card_inflight(RESULTS), self.make_card_inflight(RESULTS)]
+                } else {
+                    [None, None]
+                },
             })
         }
     }
@@ -9257,6 +9269,7 @@ impl Host {
     /// `crate::shadow`'s notes on the relay).
     fn card_before(
         &self,
+        queue: usize,
         back: &[Declared],
         flown: bool,
         tail: Option<&SubmissionTail<'_>>,
@@ -9539,10 +9552,13 @@ impl Host {
             sent_as,
             inflight: false,
             inflight_landed: 0,
+            queue,
         };
         // Each byte once, as the copy-back joins the declared ranges. The
-        // results go behind those of plans still in the air.
-        let mut at = work.taken;
+        // results go behind those of plans still in the air, aligned to 128
+        // bytes (32 dwords) so concurrent GRAPHICS/COMPUTE compares never
+        // share a GPU L2 cache line.
+        let mut at = (work.taken + 31) & !31;
         for (shadow, mut ranges) in declared {
             join_ranges(&mut ranges, []);
             let twin = shadow.card_sides().is_some_and(|(_, before, _)| before.is_some());
@@ -9587,16 +9603,33 @@ impl Host {
                     } else {
                         crate::cardzones::layer(list, false, NAME);
                     }
-                    // What the submission's shaders wrote, first.
-                    list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
-                        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
-                        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
-                        Anonymous: D3D12_RESOURCE_BARRIER_0 {
-                            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
-                                pResource: std::mem::ManuallyDrop::new(None),
-                            }),
-                        },
-                    }]);
+                    // What the submission's shaders wrote, first (scoped strictly
+                    // to the shadow buffers being compared instead of a global
+                    // null UAV barrier that drains the entire GPU pipeline).
+                    let mut uav_barriers: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 8]> =
+                        smallvec::SmallVec::new();
+                    let mut seen_ptrs: smallvec::SmallVec<[usize; 8]> = smallvec::SmallVec::new();
+                    for r in plan.ranges.iter().filter(|r| r.compared) {
+                        let ptr = std::sync::Arc::as_ptr(&r.shadow) as usize;
+                        if seen_ptrs.contains(&ptr) {
+                            continue;
+                        }
+                        seen_ptrs.push(ptr);
+                        uav_barriers.push(D3D12_RESOURCE_BARRIER {
+                            Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                                UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                                    pResource: std::mem::ManuallyDrop::new(std::mem::transmute_copy(
+                                        &r.shadow.buffer,
+                                    )),
+                                }),
+                            },
+                        });
+                    }
+                    if !uav_barriers.is_empty() {
+                        list.ResourceBarrier(&uav_barriers);
+                    }
                     list.SetComputeRootSignature(&work.root);
                     list.SetPipelineState(&work.pso);
                     list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
@@ -9615,7 +9648,7 @@ impl Host {
                     // The fetch inside the flight (`inflight_fetch`): behind
                     // every compare of the list, the pieces they flagged go
                     // to slots in the PC's memory.
-                    if flown && let Some(inflight) = &work.inflight {
+                    if flown && let Some(inflight) = &work.inflight[queue] {
                         list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
                             Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
                             Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
@@ -9954,9 +9987,11 @@ impl Host {
         // yet; every one before it has (the submission lock).
         if inflight_fetch()
             && after > 1
-            && let Some(inflight) = CARD_WORK.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|w| w.inflight.as_mut())
+            && let Some(work) = CARD_WORK.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
         {
-            inflight.brought.extend(pieces.iter().map(|(shadow, lo, hi, _)| (shadow.clone(), *lo, *hi, after - 1)));
+            for inflight in work.inflight.iter_mut().flatten() {
+                inflight.brought.extend(pieces.iter().map(|(shadow, lo, hi, _)| (shadow.clone(), *lo, *hi, after - 1)));
+            }
         }
         let us = waiting.elapsed().as_micros() as u64;
         RELAY_STATS[3].fetch_add(us, Ordering::Relaxed);
@@ -10034,21 +10069,11 @@ impl Host {
             let Some(work) = work.as_ref() else {
                 return false;
             };
-            let Some(inflight) = &work.inflight else {
-                return false;
-            };
             let dwords = (work.differs.2 / 4) as usize;
-            // SAFETY: the mappings of the results and the tickets. The
-            // compares and fetches of these plans have run, and their dwords
-            // are given to no other plan before these are done with
-            // (`card_done`).
-            let (differs, table) = unsafe {
-                (
-                    std::slice::from_raw_parts(work.differs.1 as *const u32, dwords),
-                    std::slice::from_raw_parts((inflight.table.1 as *const u32).add(1), dwords),
-                )
-            };
-            let slots = inflight.fetched.2;
+            // SAFETY: the mapping of the results. The compares and fetches of
+            // these plans have run, and their dwords are given to no other plan
+            // before these are done with (`card_done`).
+            let differs = unsafe { std::slice::from_raw_parts(work.differs.1 as *const u32, dwords) };
             for plan in plans {
                 if plan.ranges.is_empty() {
                     continue;
@@ -10056,6 +10081,12 @@ impl Host {
                 if !plan.inflight || plan.ranges.iter().any(|r| !r.compared) {
                     return false;
                 }
+                let Some(inflight) = &work.inflight[plan.queue] else {
+                    return false;
+                };
+                // SAFETY: the mapping of this queue's tickets; its fetches have run.
+                let table = unsafe { std::slice::from_raw_parts((inflight.table.1 as *const u32).add(1), dwords) };
+                let slots = inflight.fetched.2;
                 // Pieces (copy, number) the compare flagged, with their ticket.
                 let mut tickets: std::collections::HashMap<(usize, u32), u32> = std::collections::HashMap::new();
                 let mut flags: Vec<(usize, u32, bool)> = Vec::new();
@@ -11499,7 +11530,7 @@ impl Host {
         crate::poolheap::send(self);
         crate::submitzones::to(crate::submitzones::Place::CardBefore);
         let back = declared_writes(runs);
-        let card = self.card_before(&back, flown, tail.as_ref(), prelude_sends.as_mut());
+        let card = self.card_before(queue, &back, flown, tail.as_ref(), prelude_sends.as_mut());
         if let Some(tail) = tail {
             tail.close(this_submission, &mut lists);
         }
@@ -15812,6 +15843,9 @@ impl Host {
             // Its card time under its own name; it goes with the
             // submission made of it below (`crate::cardzones::layer`).
             crate::cardzones::layer(list, false, "layer: the present's copy");
+            // Flush all graphics-queue readbacks deferred from mid-frame
+            // submissions in one single scoped UAV barrier + CopyBufferRegion batch.
+            crate::copyback::readbacks::flush_gfx(copy, list, frame);
             let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
             for plane in &over {
                 let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);

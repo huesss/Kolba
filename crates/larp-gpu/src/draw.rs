@@ -26,6 +26,49 @@ use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 use crate::tablefill::Described;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SmartVrsMode {
+    Off,
+    Particles,
+    Balanced,
+    Max,
+}
+
+fn smart_vrs_mode() -> SmartVrsMode {
+    static MODE: std::sync::OnceLock<SmartVrsMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let raw = std::env::var("LARP_SMART_VRS").unwrap_or_default();
+        let mode = match raw.trim().to_ascii_lowercase().as_str() {
+            "particles" | "smoke" => SmartVrsMode::Particles,
+            "balanced" | "1" | "on" | "true" => SmartVrsMode::Balanced,
+            "max" | "2x2" => SmartVrsMode::Max,
+            _ => return SmartVrsMode::Off,
+        };
+        let Some(host) = crate::host::host() else {
+            return SmartVrsMode::Off;
+        };
+        let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS6::default();
+        // SAFETY: queries D3D12 VRS support into a properly sized options struct.
+        let ok = unsafe {
+            host.device.CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS6,
+                (&raw mut options).cast(),
+                size_of_val(&options) as u32,
+            )
+        };
+        if ok.is_err() || options.VariableShadingRateTier == D3D12_VARIABLE_SHADING_RATE_TIER_NOT_SUPPORTED {
+            tracing::warn!(mode = raw.trim(), "hardware VRS unavailable (LARP_SMART_VRS)");
+            return SmartVrsMode::Off;
+        }
+        tracing::info!(
+            mode = raw.trim(),
+            tier = options.VariableShadingRateTier.0,
+            "Smart Per-Pass VRS active (LARP_SMART_VRS): 2x2 on smoke/fire/particles, 1x1 on UI/depth/shadows"
+        );
+        mode
+    })
+}
+
 /// A root argument as the title set it.
 #[derive(Debug, Clone, Default)]
 enum Root {
@@ -442,6 +485,10 @@ pub(crate) struct State {
     views: Views,
     /// What the host list has: pipeline, root signature, heaps.
     host_pipeline: usize,
+    /// Last VRS shading rate set on the active host list (0 = unset / 1x1).
+    vrs_rate: i32,
+    /// Whether the currently bound graphics pipeline is alpha-blended without depth writes.
+    vrs_blended: bool,
     /// Graphics, compute.
     host_roots: [usize; 2],
     /// The root arguments the host list has under those root signatures.
@@ -3035,7 +3082,11 @@ impl State {
             kept_ptrs,
             noted_pipelines,
             kept_unk,
+            vrs_rate,
+            vrs_blended,
         } = self;
+        *vrs_rate = 0;
+        *vrs_blended = false;
         for &(heap, first, n) in dynamic.iter() {
             crate::descriptor::release_dynamic(heap, first, n);
         }
@@ -3550,7 +3601,40 @@ impl State {
                 dsv.as_ref().map(std::ptr::from_ref),
             )
         };
+        self.apply_smart_vrs(list);
         self.scratch.rtvs = rtvs;
+    }
+
+    /// Sets per-pass hardware VRS on Ada/DX12 Tier 1+ GPUs when `LARP_SMART_VRS` is active:
+    /// - UI / HUD / post-processing / depth-only / shadow passes (`targets.is_empty() || depth == 0`): `1x1`
+    /// - Alpha-blended non-depth-writing passes (smoke, fire, particles, decals): `2x2`
+    /// - 3D opaque / lighting passes (`!targets.is_empty() && depth != 0`): `2x1` (`balanced`) or `2x2` (`max`) or `1x1` (`particles`)
+    fn apply_smart_vrs(&mut self, list: &HostList) {
+        if list.compute {
+            return;
+        }
+        let mode = smart_vrs_mode();
+        if mode == SmartVrsMode::Off {
+            return;
+        }
+        let has_3d = !self.targets.is_empty() && self.depth != 0;
+        let rate = if !has_3d {
+            D3D12_SHADING_RATE_1X1
+        } else if self.vrs_blended {
+            D3D12_SHADING_RATE_2X2
+        } else {
+            match mode {
+                SmartVrsMode::Particles => D3D12_SHADING_RATE_1X1,
+                SmartVrsMode::Balanced => D3D12_SHADING_RATE_2X1,
+                SmartVrsMode::Max => D3D12_SHADING_RATE_2X2,
+                SmartVrsMode::Off => D3D12_SHADING_RATE_1X1,
+            }
+        };
+        if self.vrs_rate != rate.0 {
+            self.vrs_rate = rate.0;
+            // SAFETY: open direct command list; hardware VRS support verified by `smart_vrs_mode()`.
+            unsafe { list.list7.RSSetShadingRate(rate, None) };
+        }
     }
 
     /// The bound targets for a zone's name (`crate::cardzones`): the size
@@ -3632,6 +3716,8 @@ impl State {
     /// pipeline (`crate::rt`): the next dispatch sets the title's again.
     pub(crate) fn host_compute_lost(&mut self) {
         self.host_pipeline = 0;
+        self.vrs_rate = 0;
+        self.vrs_blended = false;
         self.host_roots[1] = 0;
     }
 
@@ -3664,6 +3750,8 @@ impl State {
     fn mark_replay_needed(&mut self, dirty_targets: bool) {
         self.rect_indirect_cache = None;
         self.host_pipeline = 0;
+        self.vrs_rate = 0;
+        self.vrs_blended = false;
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
         self.input_vertex = None;
@@ -4152,6 +4240,10 @@ impl State {
                 set_pipeline();
             }
             self.host_pipeline = p.pso.as_raw() as usize;
+            if !compute {
+                self.vrs_blended = p.blended_no_depth_write;
+                self.apply_smart_vrs(list);
+            }
             if self.noted_pipelines.insert(self.host_pipeline) {
                 list.used_pipeline(&p.name);
             }
@@ -8129,6 +8221,8 @@ impl State {
             // (A clamp, rect expansion, or check bound its own compute pipeline and root.)
             if ran_compute || checked {
                 self.host_pipeline = 0;
+        self.vrs_rate = 0;
+        self.vrs_blended = false;
                 self.host_roots[1] = 0;
             }
             (clamped, at, exec_kind, exec_stride)

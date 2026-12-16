@@ -192,6 +192,9 @@ pub(crate) struct Kept {
     /// The frame the last copy that has run was sent in, plus one (0:
     /// none has run).
     ran_sent: AtomicU64,
+    /// The frame the last copy was queued in (u64::MAX: none yet), used to
+    /// throttle async readback textures to at most once per `copyback_cadence()` frames.
+    last_sent_frame: AtomicU64,
     /// The frame the check last judged a read of it in, plus one.
     #[cfg(feature = "diagnostics")]
     checked: AtomicU64,
@@ -388,6 +391,7 @@ fn make_kept(resource: usize, case: Case) -> Result<usize, &'static str> {
         footprint,
         in_air: Mutex::default(),
         ran_sent: AtomicU64::new(0),
+        last_sent_frame: AtomicU64::new(u64::MAX),
         #[cfg(feature = "diagnostics")]
         checked: AtomicU64::new(0),
     });
@@ -439,11 +443,23 @@ pub(crate) fn forget(resource: usize) {
     release(Block { buffer: k.buffer.clone(), data: k.data, size: k.size });
 }
 
+fn copyback_cadence() -> u64 {
+    static CADENCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *CADENCE.get_or_init(|| {
+        std::env::var("LARP_COPYBACK_CADENCE")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(1)
+    })
+}
+
 /// The buffers to copy behind a submission of `runs`: of each texture the
 /// runs' lists moved into a write state, and each asked for since the last
 /// submission with a host copy already made.
 pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> {
     let mut work: Vec<(Arc<Kept>, Arc<HostTexture>)> = Vec::new();
+    let frame = crate::frame::current();
+    let cadence = copyback_cadence();
     let any_first = {
         let kepts = kept();
         if kepts.by_resource.is_empty() {
@@ -454,6 +470,14 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> 
                 if let Some(k) = kepts.by_resource.get(&resource)
                     && !work.iter().any(|(w, _)| Arc::ptr_eq(w, k))
                 {
+                    if cadence > 0
+                        && matches!(k.case, Case::RegionMap | Case::QueryTarget | Case::WaterTarget)
+                    {
+                        let last = k.last_sent_frame.load(Relaxed);
+                        if last != u64::MAX && frame.saturating_sub(last) < cadence {
+                            continue;
+                        }
+                    }
                     work.push((k.clone(), copy));
                 }
             }
@@ -498,6 +522,7 @@ pub(super) fn sent(work: &[(Arc<Kept>, Arc<HostTexture>)], frame: u64) {
     for (k, _) in work {
         add(COPIES_BY + k.case as usize, 1);
         add(COPY_BYTES_BY + k.case as usize, k.size);
+        k.last_sent_frame.store(frame, Relaxed);
         k.in_air.lock().unwrap_or_else(|e| e.into_inner()).push_back(frame);
     }
 }

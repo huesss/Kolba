@@ -189,20 +189,35 @@ fn parse_scale_env(text: &str, min: f64, max: f64) -> Option<f64> {
 
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
-    let var = s.env?;
-    let text = std::env::var(var).ok()?;
+    let (var_name, text) = if let Some(var) = s.env {
+        (var.to_string(), std::env::var(var).ok()?)
+    } else {
+        let generic = format!("LARP_SET_{}", s.key.to_ascii_uppercase());
+        let text = std::env::var(&generic).ok()?;
+        (generic, text)
+    };
     let value = match s.target {
         Target::UpscalerScale => text
             .trim()
             .parse::<f64>()
             .ok()
             .filter(|v| (0.33..=1.0).contains(v)),
-        Target::Field { .. } => text
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|r| (1..=1000).contains(r))
-            .map(f64::from),
+        Target::Field { .. } => {
+            if s.env == Some("LARP_FRAME_RATE") {
+                text.trim()
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|r| (1..=1000).contains(r))
+                    .map(f64::from)
+            } else {
+                let t = text.trim();
+                s.choices
+                    .iter()
+                    .find(|c| c.text.eq_ignore_ascii_case(t))
+                    .map(|c| c.value)
+                    .or_else(|| t.parse::<f64>().ok().filter(|v| v.is_finite()))
+            }
+        }
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
         // (`larp_gpu::dlss::wanted`).
@@ -268,7 +283,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
         None => {
-            tracing::warn!("settings: {var}={text} is not a value this option takes, not used");
+            tracing::warn!("settings: {var_name}={text} is not a value this option takes, not used");
             None
         }
     }

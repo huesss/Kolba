@@ -45,7 +45,8 @@ Kolba integrates an extensive set of engine, GPU, memory, and shader compiler op
 
 ## Release History
 
-- **`v0.2.1` (Release — Universal `x86-64-v3` R29):** Rebuilt `kolba.exe` with `-C target-cpu=x86-64-v3` (AVX2) so it runs on all modern Intel & AMD CPUs without AVX-512 (fixes `0xC000001D Illegal Instruction` on non-Zen4 CPUs).
+- **`v0.3.0` (Experimental — Pre-release):** Experimental optimized build with new `copyback` / `readbacks` / `buffers`, `host.rs`, `draw.rs`, `pipeline/host.rs`, and `larp-hle/settings.rs` optimizations (Series X on 8 GB RTX 4060 up to **28.46 FPS** avg, Series S `0.50` up to **28.91 FPS** avg), universal `x86-64-v3` binary, and fixed launcher self-updater (`kolba-launcher.exe` without duplicate `vodka-launcher.exe`).
+- **`v0.2.1` (Stable Release — Universal `x86-64-v3` R29):** Rebuilt `kolba.exe` with `-C target-cpu=x86-64-v3` (AVX2) so it runs on all modern Intel & AMD CPUs without AVX-512 (fixes `0xC000001D Illegal Instruction` on non-Zen4 CPUs).
 - **`v0.2.0` (Release — R29):** First full release based on the **R29** engine build (`barriers.rs`, `host.rs`, `draw.rs`, `detile_gpu.rs`, `heapfeed`, `frame.rs`, `dstorage`, `larp-shader` `bitcode`/`opt`/`lower` improvements), fixed GitHub self-updater (`kolba-win64.zip`), Inter Vercel/Stripe B&W launcher UI, and **Series X on 8 GB VRAM** capability.
 - **`v0.1.0` (Alpha):** Initial alpha port & launcher rebrand (pre-R29 builds).
 
