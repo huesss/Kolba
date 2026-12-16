@@ -1,0 +1,44 @@
+# Kolba
+
+> High-performance standalone Windows x64 (with experimental Linux support) analog and fork of VODKA (`larp`, an Xbox Series compatibility layer), licensed under GPL-3.0-or-later. Contains source code only — no game files, assets, keys, or proprietary SDK binaries.
+
+- Repository: https://github.com/huesss/Kolba
+- Stable Release (Universal `x86-64-v3`, R29): https://github.com/huesss/Kolba/releases/tag/v0.2.1
+- Experimental Pre-release (`v0.3.1`, tuned defaults): https://github.com/huesss/Kolba/releases/tag/v0.3.1
+- Alpha Archive (`v0.1.0`): https://github.com/huesss/Kolba/releases/tag/v0.1.0
+
+## Overview
+
+Kolba builds on top of VODKA v0.7.0 (`ad61e45`) with engine, GPU submission, 8 GB VRAM, and shader compiler optimizations (R6–R29 + v0.3.x experimental):
+- Cross-batch and per-list D3D12 barrier coalescing (`crates/larp-gpu/src/barriers.rs`, `list/thin.rs`).
+- Lock-free sharded `heapfeed`, 4 KiB ReBAR direct writes (`heapfeed/direct.rs`), and compute `heap_scatter_send`.
+- Shared 1 MiB `CardConstPool`, batch idle shadow retirement (`retire_batch`), compact slab limits, and 256 KiB geometry chunks for 8 GB VRAM cards (enables Xbox Series X profile on 8 GB GPUs).
+- Automatic post-opt Early-Z recovery (`crates/larp-shader/src/emit/bitcode/opt.rs`, `shader.rs`, `lower.rs`) and 4-dword wide `s_buffer_load`.
+- Hand-optimized async compute GPU meshlet culling shader (`shaders/replace/4fb416369fc50b6e.compute.hlsl`).
+- Copyback/readback buffer and pipeline host optimizations (`v0.3.0`–`v0.3.1` experimental).
+- Monochrome Vercel/Stripe Inter-font Tauri GUI launcher (`kolba-launcher.exe`) with one-click GPU presets, `Ray Tracing: Hardware / Off (GTX)` (`LARP_RT=off`), and ready-to-use `.bat` presets under `presets/`.
+
+## Verified Benchmarks (RTX 4060 8 GB + Ryzen 5 7500F, 2560x1440, RT ON, FG OFF, DLSS Preset E)
+
+- VODKA v0.7.0 (`ad61e45`, Series S, `0.50` / 720p->1440p): 23.38 FPS avg, p50 42.7 ms, p95 50.0 ms, ~6,359 MB VRAM
+- Kolba v0.2.1 (R29, Series S, `0.50`): 28.74 FPS avg (+22.9% vs VODKA 0.7.0), p50 33.7 ms, p95 40.3 ms
+- Kolba v0.2.1 (R29, Series S, `0.45`): 29.65 FPS avg, p50 33.5 ms, p95 35.9 ms
+- Kolba v0.3.x Experimental (Series X on 8 GB VRAM, `0.50`): 28.46 FPS avg, p50 34.1 ms, p95 40.9 ms
+
+## Key Source Directories
+
+- `apps/larp/` — Main runtime binary (`kolba.exe`) and DXC replacement shader build script
+- `crates/larp-gpu/` — D3D12 translation, barriers, heapfeed, copyback, RT, upscalers (DLSS/FSR/XeSS)
+- `crates/larp-shader/` — DXIL/bitcode shader translator, Early-Z recovery, lowering passes
+- `crates/larp-hle/` — HLE modules, DirectStorage, audio/APU workers, settings, input
+- `crates/larp-ultrawide/` — Built-in VI-Ultrawide scaling
+- `launcher/` — Tauri + TypeScript GUI launcher (`kolba-launcher.exe`)
+- `presets/` — Ready-to-use GPU `.bat` launchers (`Kolba-Auto-Preset.bat`, GTX 1660 Super No-RT, GTX 1080, RTX 3070, RTX 4060, RTX 5060)
+- `shaders/replace/` — Replacement HLSL shaders
+
+## Docs
+
+- [README.md](README.md)
+- [CHANGELOG.md](CHANGELOG.md)
+- [LICENSE](LICENSE)
+- [linux/README.md](linux/README.md)
