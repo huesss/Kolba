@@ -1,0 +1,151 @@
+# Kolba
+
+**Kolba** is a high-performance standalone Windows x64 (with experimental Linux support) **analog and fork of [VODKA](https://github.com/skuza-oss/vodka)** (`larp` — an Xbox Series compatibility layer). Built on top of VODKA v0.7.0, Kolba focuses on maximizing native frame rates, eliminating micro-stutters and WDDM/GPU stalls, optimizing 8 GB VRAM stability, and speeding up shader compilation and execution — with **zero graphics downgrades**.
+
+**This repository contains complete source code only — no original game files, game code, game assets, saves, caches, debug logs, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. Replacement HLSL shaders are written by hand or adapted from the layer's own shader translation output (see `shaders/replace/README.md`).
+
+---
+
+## Key Enhancements Over Upstream VODKA v0.7.0
+
+Kolba integrates an extensive set of engine, GPU, memory, and shader compiler optimizations on top of VODKA v0.7.0:
+
+### GPU Submission, Barriers & Frame Pacing
+- **Cross-batch & per-list barrier coalescing** (`crates/larp-gpu/src/barriers.rs`, `list/thin.rs`): Merges consecutive non-split barrier batches targeting disjoint resources into fewer `Barrier()` groups (`LARP_COALESCE_LIST_BARRIERS`) with zero-allocation stack `SmallVec` paths.
+- **Lock-free sharded `heapfeed` + compute `heap_scatter_send`** (`crates/larp-gpu/src/heapfeed.rs`, `host.rs`): Unlocks 8 lock-free shards with selective `pending_conflicts`, 4 KiB ReBAR direct-write stripes (`heapfeed/direct.rs`), and a lowered scatter-send threshold (`24` copies) into `PreludeSends`.
+- **Zero-allocation hot paths & cache-line padding** (`host.rs`, `allocators.rs`, `submitahead.rs`): Lock-free `behind_copies`, fast `flights()`, 64-byte cache-line-padded allocator counters, stack `SmallVec` in `card_before`/`texture_drain`/`record_prelude`, expanded pending closes (`MOST_PENDING_CLOSES = 96`), and high-priority non-EcoQoS submit-ahead queue (`128` depth).
+- **Responsive worker scheduling** (`list/thin.rs`): Reduced `WORKER_QUANTUM` (`2 -> 1`) to eliminate `thin_wait_ms` spikes and GPU starvation when `submit` is waiting.
+
+### VRAM & 8 GB Card Stability
+- **Shared 1 MiB `CardConstPool`** (`host.rs`): Pools `Pool::Bind` constant buffers (up to 32 MiB spare cap) to cut D3D12 resource creation churn.
+- **Batch idle shadow retirement** (`shadow.rs`, `host.rs`): `retire_batch` retires idle shadow objects under a single lock acquisition and view invalidation.
+- **Aggressive 8 GB VRAM pressure management** (`heaps.rs`, `ownedslab.rs`, `allocators.rs`): Sweeps up to 2 cold spare heaps under VRAM pressure, tightens compact slab limits (`1.5x live + 32 MiB`), allocates geometry in finer 256 KiB blocks from 8 MiB heaps, and trims idle command allocators.
+- **Faster descriptor staging** (`descriptor/stage.rs`): Doubles staging block size (`256 -> 512`) to halve `heap.free` mutex contention.
+
+### Shader Compiler & Replacement HLSL
+- **Automatic Early-Z recovery** (`crates/larp-shader/src/emit/bitcode/opt.rs`, `shader.rs`, `lower.rs`): Detects post-optimization pixel shaders free of `discard` and UAV writes (`has_discard_or_uav_write`) and promotes eligible candidates to `EARLY_DEPTH` (`LARP_EARLY_DEPTH_RECOVER`).
+- **4-dword wide `s_buffer_load` lowering** (`crates/larp-shader/src/emit/lower.rs`): Reduces scalar buffer load overhead in translated shaders.
+- **Hand-optimized GPU Meshlet Culling shader** (`shaders/replace/4fb416369fc50b6e.compute.hlsl`): Replaces the critical-path async compute meshlet culling pass (cone backface + frustum + Hi-Z pyramid, 64 meshlets/group), cutting culling time by 16–25% on city workloads.
+- **Additional replacement pixel shader variants** (`shaders/replace/d9fcb8a4425fc59b.pixel.hlsl` and refined `ped_mesh_common`, `prop_foliage_gbuffer`, `tiled_light_rect`).
+- **Whole-program Release Codegen** (`Cargo.toml`): Fat LTO with `codegen-units = 1` across `larp-hle` and `larp-gpu`.
+
+### Core Features Inherited from VODKA
+- **Native PC Keyboard & Mouse Controls**: 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, partial trigger pressure, and live in-game `F10 → Controls` editor.
+- **Upscaling & Frame Generation**: DLSS (including DLAA & Ray Reconstruction), native DLSS Frame Generation via Streamline + MFG-Unlocker on RTX 20/30/40/50, Intel XeSS Frame Generation, and AMD FSR (experimental Radeon RDNA 2+ support).
+- **Built-in VI-Ultrawide**: Native 21:9, 32:9, and 16:10 resolution/aspect-ratio/HUD scaling (`crates/larp-ultrawide`).
+- **GUI Launcher**: Tauri-based launcher (`launcher/`) with runtime downloader, PC Setup diagnostics, mod manager (native `.dll`/`.asi` + VISE), and offline shader prewarming (`prepare-shaders`).
+- **Post-Processing Toggles**: Motion Blur, Depth of Field, Vignette, Aim & Speed Vignette, Dark Screen Edges, and Heat Haze.
+- **Audio & Stability Fixes**: MMCSS `"Pro Audio"` workers, XMA/Opus decoded-ahead buffers, background saves, and NVIDIA DXCache working-set trimming.
+
+---
+
+## Requirements
+
+- **OS:** Windows 10 or 11 x64 (experimental Linux support via Proton/umu or Wine + vkd3d-proton; see [linux/README.md](linux/README.md)).
+- **CPU:** x86-64-v3 CPU with AVX2.
+- **GPU:** Direct3D 12 GPU and driver with Enhanced Barriers, Shader Model 6.6, Resource Binding Tier 3 (direct descriptor indexing), and 32-lane waves. Hardware ray tracing requires DXR. NVIDIA GeForce RTX is the primary tested configuration; AMD Radeon RDNA 2+ is experimental.
+- **Runtimes:** Microsoft Direct3D 12 Agility SDK 1.620.2 (plus optional DLSS, Streamline, MFG-Unlocker, FidelityFX, and SDL3 via `scripts/get-runtimes.ps1`).
+
+---
+
+## Build from Source
+
+### Prerequisites
+- **Rust** via `rustup` (toolchain pinned in `rust-toolchain.toml`)
+- **Visual Studio Build Tools** with the C++ x64 workload and Windows SDK
+- **DirectX Shader Compiler (`dxc.exe`)** x64 (set `DXC` env var if not on `PATH`)
+- For the GUI launcher: **Node.js 24**, **pnpm 11**, **WebView2**, and optionally **NSIS** for the installer
+
+### Verification & Checks
+```powershell
+.\scripts\check.ps1                   # Runtime and launcher
+.\scripts\check.ps1 -Scope Runtime    # Runtime only
+.\scripts\check.ps1 -Scope Launcher   # Launcher only
+```
+
+### Building the Runtime
+```powershell
+cargo build --release -p larp
+```
+Replacement shaders under `shaders/replace/` are compiled automatically during build (use `cargo build -j 1` if you prefer serial DXC compilation). Keep the compiled `shader-replace` directory beside the executable, or point `LARP_SHADER_REPLACE` to it.
+
+### Packaging a Release
+```powershell
+.\scripts\build-release.ps1                # Full portable ZIP + NSIS installer
+.\scripts\build-release.ps1 -SkipInstaller # Portable build only
+```
+The script builds with `-C target-cpu=x86-64-v3`, stages `shader-replace` and the launcher, and outputs artifacts under `dist\`.
+
+---
+
+## Running from Command Line
+
+Download the required D3D12/upscaler runtimes (with pinned SHA-256 verification):
+```powershell
+.\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,FSR,SDL3
+```
+
+Example launch:
+```powershell
+$env:LARP_DLSS_PATH = Join-Path $PWD.Path 'dlss'
+$env:LARP_STREAMLINE_DIR = Join-Path $PWD.Path 'streamline'
+$env:LARP_MFG_UNLOCKER = Join-Path $PWD.Path 'mfg\MFGUnlocker.dll'
+$env:LARP_FSR_PATH = Join-Path $PWD.Path 'fsr'
+$env:LARP_RESOLUTION = '1920x1080'
+$env:LARP_FRAME_RATE = '60'
+.\target\release\larp.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
+```
+
+Offline shader prewarming:
+```powershell
+.\target\release\larp.exe prepare-shaders 'F:\Games\Xbox Series Title' --pipelines
+```
+
+### Useful Environment Variables
+| Variable | Effect |
+| --- | --- |
+| `LARP_HEAP_SCATTER=1` | Enable compute `heap_scatter_send` with lock-free sharded `heapfeed` (combine with `LARP_HEAP_DIRECT=0`). |
+| `LARP_OBJECT_DIRECT=1` | Enable in-place direct writes for object slabs. |
+| `LARP_COALESCE_LIST_BARRIERS=1` | Enable cross-batch barrier coalescing inside thin command lists. |
+| `LARP_EARLY_DEPTH_RECOVER=1` | Promote clean translated pixel shaders to `EARLY_DEPTH` after bitcode optimization. |
+| `LARP_PENDING_CLOSES=64` | Maximum pending barrier lists merged into open command lists (up to `96`). |
+| `LARP_ASYNC_COMPUTE=0\|1` | Toggle async compute queue usage (set `0` to avoid WDDM cross-queue stalls on some GPUs). |
+| `LARP_THIN_THREADS=6` | Number of thin command-list translator worker threads. |
+| `LARP_THIN_PRIORITY=above_normal` | Translator thread priority (`normal` / `above_normal`). |
+| `LARP_SUBRENDER_WORKERS=5` | Number of subrender worker threads. |
+| `LARP_HITCH_MS=100` | Log frames of 100 ms or longer (`0` disables hitch reports). |
+| `LARP_LAZY_PIPELINES=1` | Skip full startup pipeline replay (compute, bake, cull, and previously used pipelines still preload). |
+| `LARP_ULTRAWIDE=1` | Enable built-in VI-Ultrawide support. |
+
+---
+
+## Repository Structure
+
+```text
+├── apps/larp/          # Main runtime binary crate & shader build script
+├── crates/             # Core engine crates (larp-gpu, larp-hle, larp-shader, larp-loader, larp-ultrawide, etc.)
+├── launcher/           # Tauri + TypeScript GUI launcher
+├── linux/              # Experimental Linux (Proton/umu & Wine/vkd3d-proton) scripts and guide
+├── scripts/            # Build, check, runtime downloader, and release packaging scripts
+├── shaders/            # Hand-written & optimized replacement HLSL shaders
+└── third-party/        # Third-party source notices and dependencies
+```
+
+---
+
+## License and Credits
+
+**Kolba** is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE) and [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6). Third-party source retains its upstream notices.
+
+Kolba builds directly upon the work of the community:
+- **VODKA** (`skuza-oss/vodka`), by skuza and contributors — direct upstream base (`v0.7.0`).
+- **VIctory** (`Marvisak/VIctory`) — original Xbox Series compatibility layer.
+- **XCL** (`ivall/xcl`) — title behavior reference.
+- **larp (CNF build)** (`roystonfernz21/CNF-larp-GTA-6`) and **larpcity/larp** — upstream source and community PRs.
+- **Community Enhanced larp** (`gamingwithhomie/larp`) — stability, correctness, and screen-effect ports.
+- **Darner** (`TrustNo1/Darner`) — mouse/keyboard bindings, 1:1 mouse look, and post-processing hooks.
+- **VI-Ultrawide** (`outcome/VI-Ultrawide`) — built-in ultrawide and HUD scaling (`crates/larp-ultrawide`).
+- **Universal MFG-Unlocker** (`dashdogy/MFG-Unlocker`) — Streamline DLSS Frame Generation unlock for RTX 20/30/40.
+- **OceanDrive** (`SpaYco/OceanDrive`) — async PSO compilation and shader-heap setup.
+- **GIMZZY** (`GimzzyLarpSrcV3.0.0`) — audio crackling fixes, DXCache trimming, and RT/shader passes.
+- **DropItLikeItsHot**, **MiniXS**, **Boxon**, and **recompdev/Tequila** — barrier coalescing, scheduling, and memory tracking improvements.
