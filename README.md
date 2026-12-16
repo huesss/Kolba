@@ -39,6 +39,31 @@ Kolba integrates an extensive set of engine, GPU, memory, and shader compiler op
 
 ---
 
+## Benchmarks (RTX 4060 8 GB + Ryzen 5 7500F)
+
+Measured on **NVIDIA GeForce RTX 4060 8 GB**, **AMD Ryzen 5 7500F**, **32 GB DDR5**, Xbox Series S profile, **2560×1440**, **Hardware RT ON**, **Frame Generation OFF**, **DLSS Preset E**, full texture detail, warm cache, zero graphics cuts.
+
+### 1:1 City Comparison — Kolba vs VODKA v0.7.0 (`2560×1440`, DLSS `0.50` / `1280×720`)
+
+| Build | City Avg FPS | p50 | p95 | p99 | VRAM / Pressure |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **VODKA v0.7.0** (`ad61e45`, city) | `23.38 fps` | `42.7 ms` | `50.0 ms` | `59.6 ms` | `~6,359 MB` (pressure ≥3) |
+| **Early fork baseline** (R18, `vice-bench`) | `25.78 fps` | `39.1 ms` | `43.8 ms` | `57.1 ms` | `~5,777 MB` (`level=0`) |
+| **Kolba (current)** (`vice-bench`, `scale=0.50`) | **`28.19 fps`** (`29.04` drive) | **`35.0 ms`** | **`39.1 ms`** | **`46.4 ms`** | **`~5,624 MB`** (`level=0`) |
+| **Delta vs VODKA v0.7.0** | **+4.81 fps (+20.6%)** | **-7.7 ms** | **-10.9 ms** | **-13.2 ms** | **-735 MB** |
+
+### 4-Scene Route on Daily Config (`2560×1440`, DLSS Preset E `0.42` / `1072×608`, 30 FPS Cap)
+
+| Scene | Avg Draws | FPS | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `static_city` | 8,872 | **30.00** | `33.3 ms` | `34.4 ms` | `34.7 ms` |
+| `city_drive` | 7,324 | **29.86** | `33.4 ms` | `42.4 ms` | `51.1 ms` |
+| `ocean_beach` | 4,776 | **29.67** | `33.4 ms` | `44.0 ms` | `57.4 ms` |
+| `bay_skyline` | 6,270 | **30.00** | `33.3 ms` | `34.4 ms` | `37.0 ms` |
+| **All 4 scenes (77 s)** | **6,554** | **29.82** | **`33.3 ms`** | **`38.3 ms`** | **`49.4 ms`** |
+
+---
+
 ## System Requirements & Hardware Tiers
 
 - **OS:** Windows 10 or 11 x64 (experimental Linux support via Proton/umu or Wine + vkd3d-proton; see [linux/README.md](linux/README.md)).
