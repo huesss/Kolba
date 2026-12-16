@@ -4861,7 +4861,7 @@ fn flagged_pieces(flags: &[(usize, u32, bool)]) -> std::collections::HashSet<(us
 /// descriptor slots, upload
 /// memory and scratch chunks are held until then, and a frame's lists held
 /// all at once ran the slots out before.
-const LATE_MOST: usize = 256;
+const LATE_MOST: usize = 384;
 
 /// Per host copy, the ranges a submission's shaders may write, as declared
 /// (address, end).
@@ -6790,7 +6790,6 @@ fn boost_mmcss_games() -> MmcssGuard {
 /// process ends it.
 fn lander() {
     frame_thread();
-    let _mmcss = boost_mmcss_games();
     // Exchange empty batches with the relay so neither side has to
     // grow its vector on every wakeup.
     let mut batch = Vec::new();
@@ -8730,6 +8729,8 @@ impl Host {
                             list.ResourceBarrier(barriers);
                             barriers.clear();
                         }
+                        let mut gpu_uploads: smallvec::SmallVec<[(&crate::detile_gpu::Prepared, usize, u32); 8]> =
+                            smallvec::SmallVec::new();
                         for rop in wave_ops.drain(..) {
                             match rop {
                                 ResolvedOp::Upload { op_idx, into } => {
@@ -8751,27 +8752,7 @@ impl Host {
                                 }
                                 ResolvedOp::GpuUpload { op_idx, into } => {
                                     if let Op::GpuUpload { prepared, subresource, .. } = &ops[op_idx] {
-                                        // SAFETY: the list is open and buffers/gpu_holds retain
-                                        // prepared resources through submission.
-                                        crate::detile_gpu::record(&list, prepared);
-                                        let to = D3D12_TEXTURE_COPY_LOCATION {
-                                            pResource: std::mem::transmute_copy(&seen[into].texture),
-                                            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                                            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: *subresource },
-                                        };
-                                        let from = D3D12_TEXTURE_COPY_LOCATION {
-                                            pResource: std::mem::transmute_copy(&prepared.output),
-                                            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                                            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: prepared.footprint },
-                                        };
-                                        list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
-                                        // The arena can hold another mip in this list or a
-                                        // later submission; each segment starts in common.
-                                        list.ResourceBarrier(&[transition(
-                                            &prepared.output,
-                                            D3D12_RESOURCE_STATE_COPY_SOURCE,
-                                            D3D12_RESOURCE_STATE_COMMON,
-                                        )]);
+                                        gpu_uploads.push((prepared, into, *subresource));
                                     }
                                 }
                                 ResolvedOp::Copy { op_idx, from: f, into: i } => {
@@ -8796,6 +8777,35 @@ impl Host {
                                     }
                                 }
                             }
+                        }
+                        if !gpu_uploads.is_empty() {
+                            // Two-phase GPU detile batch: dispatch all disjoint mips in parallel,
+                            // copy all outputs, then return unique scratch arenas to COMMON once.
+                            let prepareds: smallvec::SmallVec<[&crate::detile_gpu::Prepared; 8]> =
+                                gpu_uploads.iter().map(|&(p, ..)| p).collect();
+                            crate::detile_gpu::record_batch_dispatches(&list, &prepareds);
+                            let mut unique_arenas: smallvec::SmallVec<[&ID3D12Resource; 4]> = smallvec::SmallVec::new();
+                            for &(prepared, into, subresource) in &gpu_uploads {
+                                let to = D3D12_TEXTURE_COPY_LOCATION {
+                                    pResource: std::mem::transmute_copy(&seen[into].texture),
+                                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: subresource },
+                                };
+                                let from = D3D12_TEXTURE_COPY_LOCATION {
+                                    pResource: std::mem::transmute_copy(&prepared.output),
+                                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: prepared.footprint },
+                                };
+                                list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                                if !unique_arenas.iter().any(|r| r.as_raw() == prepared.output.as_raw()) {
+                                    unique_arenas.push(&prepared.output);
+                                }
+                            }
+                            let to_common: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 4]> = unique_arenas
+                                .iter()
+                                .map(|r| transition(r, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON))
+                                .collect();
+                            list.ResourceBarrier(&to_common);
                         }
                     };
                     for rop in resolved {
@@ -11410,8 +11420,13 @@ impl Host {
         // Flush alias-pool tile mappings first in case any texture target is
         // a newly created tiled alias-pool member.
         crate::poolheap::send(self);
-        crate::submitzones::to(crate::submitzones::Place::TextureSend);
-        self.texture_send(this_submission, prelude_sends.as_mut());
+        // Only drain graphics-queue texture/mip uploads on non-own GRAPHICS submissions
+        // so COMPUTE submissions and Present (`execute_own`) do not fracture the graphics
+        // queue with standalone `mips_send` command lists.
+        if queue == crate::queues::GRAPHICS && !own {
+            crate::submitzones::to(crate::submitzones::Place::TextureSend);
+            self.texture_send(this_submission, prelude_sends.as_mut());
+        }
         // Buffer objects (`crate::bufobj`, diagnostics): the lists that used
         // one while a write lock on it was open, against the lock now; and
         // the check's sweep, once a frame.

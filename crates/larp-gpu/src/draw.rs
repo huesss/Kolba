@@ -6305,7 +6305,7 @@ impl State {
         if !t.host.half_views.is_empty() {
             crate::halves::add(crate::halves::N::Binds, 1);
         }
-        let mut last_own_cache_key: Option<(usize, u64, usize)> = None;
+        let mut own_cache_keys: smallvec::SmallVec<[(usize, (usize, u64, usize)); 4]> = smallvec::SmallVec::new();
         for table_plan in &plan.tables {
             let slot = table_plan.slot;
             let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
@@ -6383,7 +6383,6 @@ impl State {
                 self.own_cache_list = list_id;
                 self.own_table_cache.clear();
             }
-            let single_table_stage = plan.tables.len() == 1;
             let table_plan_ptr = std::ptr::from_ref(table_plan) as usize;
             let persistent = matches!(described, Described::Persistent(_));
             // The diagnostic check reads constant records as well. Use the
@@ -6413,7 +6412,6 @@ impl State {
                 let needs_byte_views = reads.needs_byte_views(&built.bytes);
                 let cached_own = if cfg!(not(feature = "diagnostics"))
                     && needs_byte_views
-                    && single_table_stage
                     && picks.is_empty()
                 {
                     let key = (built.chunk, built.offset, table_plan_ptr);
@@ -6559,13 +6557,12 @@ impl State {
                 }
                 starts.push(Placed { slot, source: Source::Own(start), len: words.len() - start, chunk: 0, offset: 0 });
                 if cfg!(not(feature = "diagnostics"))
-                    && single_table_stage
                     && twins.is_empty()
                     && !viewed.is_empty()
                     && picks.is_empty()
                     && reach as usize <= len
                 {
-                    last_own_cache_key = Some((b_chunk, b_offset, table_plan_ptr));
+                    own_cache_keys.push((starts.len() - 1, (b_chunk, b_offset, table_plan_ptr)));
                 }
             }
             // Diagnostics: the constant views in the heap view this stage
@@ -6610,11 +6607,12 @@ impl State {
                     (p.chunk, p.offset) = (chunk, offset + start as u64 * 4);
                 }
             }
-            if cfg!(not(feature = "diagnostics"))
-                && starts.len() == 1
-                && let Some(key) = last_own_cache_key
-            {
-                self.own_table_cache.insert(key, (starts[0].chunk, starts[0].offset, starts[0].len));
+            if cfg!(not(feature = "diagnostics")) {
+                for (idx, key) in own_cache_keys.drain(..) {
+                    if let Some(p) = starts.get(idx) {
+                        self.own_table_cache.insert(key, (p.chunk, p.offset, p.len));
+                    }
+                }
             }
         }
         // One chunk: that of the stage's own lists, written just now, else

@@ -153,7 +153,7 @@ pub(crate) fn trim_idle() {
 // Releases up to `max_trim` idle allocators older than `min_age` frames,
 // dropping the underlying D3D12 COM objects outside the pool lock.
 pub(crate) fn trim_idle_budget(max_trim: usize, min_age: u64) {
-    if !local_reuse() || max_trim == 0 {
+    if max_trim == 0 {
         return;
     }
     let frame = crate::queue::presented();

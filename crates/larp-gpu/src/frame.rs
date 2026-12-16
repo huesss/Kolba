@@ -27,7 +27,7 @@ const SIXTIETH: Duration = Duration::from_micros(16_667);
 /// Final spin-wait margin before a frame-wait deadline (`1.5 ms`), absorbing
 /// Windows `sleep()` timer overshoot (~0.5–1.5 ms) for smooth 30/40/60 FPS cap
 /// frame pacing.
-const SPIN_MARGIN: Duration = Duration::from_micros(1500);
+const SPIN_MARGIN: Duration = Duration::from_micros(300);
 
 /// Splits a wait duration into `(coarse_sleep, spin_tail)`: sleeps up to
 /// [`SPIN_MARGIN`] before the deadline and spins the remaining tail.
@@ -294,23 +294,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
+    fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_300us() {
         assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(500)),
-            (Duration::ZERO, Duration::from_micros(500))
+            sleep_spin_split(Duration::from_micros(200)),
+            (Duration::ZERO, Duration::from_micros(200))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1500)),
-            (Duration::ZERO, Duration::from_micros(1500))
+            sleep_spin_split(Duration::from_micros(300)),
+            (Duration::ZERO, Duration::from_micros(300))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1501)),
-            (Duration::from_micros(1), Duration::from_micros(1500))
+            sleep_spin_split(Duration::from_micros(301)),
+            (Duration::from_micros(1), Duration::from_micros(300))
         );
         assert_eq!(
             sleep_spin_split(SIXTIETH),
-            (Duration::from_micros(16_667 - 1500), Duration::from_micros(1500))
+            (Duration::from_micros(16_667 - 300), Duration::from_micros(300))
         );
 
         let t0 = Instant::now();

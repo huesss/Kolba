@@ -1134,9 +1134,12 @@ impl Feed {
         if self.direct == 0 {
             return Ok(false);
         }
-        // Only flush buffered small writes when this direct range overlaps or
-        // falls within the coalescing gap of pending writes; unrelated stripes
-        // stay coalesced instead of poisoning the copy queue.
+        // Check `direct::may` BEFORE touching `pending_small` so a blocked
+        // stripe does not flush an adjacent queued write 1-by-1 and trigger a
+        // `CopyPending` cascade that defeats coalescing.
+        if !direct::may(from - start, to - start) {
+            return Ok(false);
+        }
         if !self.pending_small.is_empty() {
             let rel_from = (from - start) as u64;
             let rel_to = (to - start) as u64;
@@ -1149,11 +1152,16 @@ impl Feed {
                 rel_to,
                 pad,
             ) {
+                // Small writes near an existing pending write coalesce cleanly
+                // in `pending_small`; only large direct writes force a flush.
+                if (to - from) as u64 <= pad {
+                    return Ok(false);
+                }
                 self.flush_pending(made)?;
+                if !direct::may(from - start, to - start) {
+                    return Ok(false);
+                }
             }
-        }
-        if !direct::may(from - start, to - start) {
-            return Ok(false);
         }
         let dst = (self.direct + (from - start)) as *mut u8;
         direct::wrote(from - start, to - start);

@@ -1671,10 +1671,31 @@ impl Module {
             return self.replace_with_umin(i, x, 64, changed);
         }
         let v = V::Inst(i);
-        if self.fast_fp
-            && let Some(bits) = self.unary_arg(v, "dx.op.legacyF16ToF32", 131)
-        {
-            return self.widened_half_source(bits);
+        if let Some(bits) = self.unary_arg(v, "dx.op.legacyF16ToF32", 131) {
+            if let Some((_, k)) = self.int_k(bits) {
+                let h = k as u16;
+                let sign = u32::from(h & 0x8000) << 16;
+                let exp = u32::from((h >> 10) & 0x1f);
+                let mant = u32::from(h & 0x03ff);
+                let f32_bits = if exp == 0 {
+                    if mant == 0 {
+                        sign
+                    } else {
+                        let shift = mant.leading_zeros() - 21;
+                        let e = 127 - 14 - shift;
+                        let m = (mant << (shift + 13)) & 0x007f_ffff;
+                        sign | (e << 23) | m
+                    }
+                } else if exp == 31 {
+                    sign | 0x7f80_0000 | (mant << 13)
+                } else {
+                    sign | ((exp + (127 - 15)) << 23) | (mant << 13)
+                };
+                return Some(self.f32(f32_bits));
+            }
+            if self.fast_fp {
+                return self.widened_half_source(bits);
+            }
         }
         if let Some(bits) = self.unary_arg(v, "dx.op.unaryBits.i32", 31) {
             if let Some((32, bits)) = self.int_k(bits) {
@@ -1693,6 +1714,22 @@ impl Module {
                     return None;
                 };
                 (self.int_value(opcode) == Some(117)).then_some(x)
+            })
+            .or_else(|| {
+                let &[opcode, x, _] = self.call_args(v, "dx.op.quadOp.i32")
+                    .or_else(|| self.call_args(v, "dx.op.quadOp.f32"))?
+                else {
+                    return None;
+                };
+                (self.int_value(opcode) == Some(123)).then_some(x)
+            })
+            .or_else(|| {
+                let &[opcode, x, _] = self.call_args(v, "dx.op.quadReadLaneAt.i32")
+                    .or_else(|| self.call_args(v, "dx.op.quadReadLaneAt.f32"))?
+                else {
+                    return None;
+                };
+                (self.int_value(opcode) == Some(122)).then_some(x)
             })?;
         // Every legal source lane has the same value. The DXIL result is
         // undefined on inactive sources and helpers. In particular, replacing
@@ -3623,10 +3660,32 @@ impl Module {
         }
     }
 
+    fn userdata_row_index(&self, row: V) -> bool {
+        if self.int_k(row).is_some() {
+            return true;
+        }
+        // On NVIDIA graphics stages, `Lower::user_at` offsets every user-data
+        // row by `USER_ZERO` (`add(const_row, extract(cbufferLoadLegacy(cb0, const), lane))`).
+        // Recognize that form so `place_descriptors()` still hoists descriptors.
+        let Some(&Op::Bin(Bin::Add, a, b)) = self.op_of(row) else {
+            return false;
+        };
+        let is_user_zero = |v: V| -> bool {
+            let Some(&Op::Extract(agg, _)) = self.op_of(v) else {
+                return false;
+            };
+            matches!(self.call_args(agg, "dx.op.cbufferLoadLegacy.i32"), Some([_, h, r])
+                if self.singleton_binding(*h) == Some((0, u64::from(USER_DATA_SPACE), 2))
+                    && self.int_k(*r).is_some())
+        };
+        (self.int_k(a).is_some() && is_user_zero(b))
+            || (self.int_k(b).is_some() && is_user_zero(a))
+    }
+
     fn userdata_row(&self, v: V) -> bool {
         matches!(self.call_args(v, "dx.op.cbufferLoadLegacy.i32"), Some([_, h, row])
             if self.singleton_binding(*h) == Some((0, u64::from(USER_DATA_SPACE), 2))
-                && self.int_k(*row).is_some())
+                && self.userdata_row_index(*row))
     }
 
     /// A literal slot of a table whose start the host supplied in b0.

@@ -1272,7 +1272,10 @@ struct Lower<'a> {
     f16_sites: super::f16native::Sites,
     /// Whether this shader explicitly classifies NaN/Inf (`v_cmp*_class_f32/f16`),
     /// requiring exact `0 * anything = 0` legacy multiplication semantics.
-    has_class_check: bool,
+    /// IR SSA values in the backward dataflow cone of `v_cmp_class_*` /
+    /// `v_cmpx_class_*` instructions; only `legacy_mul` writing one of these
+    /// needs to suppress `FAST_MUL_LEGACY`.
+    class_check_values: HashSet<Value>,
 }
 
 /// The round mode of 16-bit float results (MODE bits 3:2: 0 nearest even, 3 toward zero)
@@ -3781,12 +3784,67 @@ impl<'a> Lower<'a> {
         {
             alike = super::alike::find(p, x.st, &x.res.waterfall.reads);
         }
-        let has_class_check = insts().any(|i| {
+        let mut class_check_values: HashSet<Value> = HashSet::new();
+        let has_any_class = insts().any(|i| {
             matches!(
                 i.name(),
                 "v_cmp_class_f32" | "v_cmp_class_f16" | "v_cmpx_class_f32" | "v_cmpx_class_f16"
             )
         });
+        if has_any_class {
+            enum Def<'a> {
+                Inst(&'a Inst),
+                Phi(&'a crate::ir::Phi),
+            }
+            let mut defs: HashMap<Value, Def<'_>> = HashMap::new();
+            let mut work: Vec<Value> = Vec::new();
+            for b in &p.blocks {
+                for phi in &b.phis {
+                    defs.insert(phi.value, Def::Phi(phi));
+                }
+                for i in &b.insts {
+                    for &(_, v) in &i.writes {
+                        defs.insert(v, Def::Inst(i));
+                    }
+                    if matches!(
+                        i.name(),
+                        "v_cmp_class_f32"
+                            | "v_cmp_class_f16"
+                            | "v_cmpx_class_f32"
+                            | "v_cmpx_class_f16"
+                    ) {
+                        for &(r, v) in &i.reads {
+                            if !matches!(r, Reg::S(s) if s == crate::ir::EXEC || s == crate::ir::EXEC + 1)
+                                && class_check_values.insert(v)
+                            {
+                                work.push(v);
+                            }
+                        }
+                    }
+                }
+            }
+            while let Some(v) = work.pop() {
+                match defs.get(&v) {
+                    Some(Def::Inst(i)) => {
+                        for &(r, rv) in &i.reads {
+                            if !matches!(r, Reg::S(s) if s == crate::ir::EXEC || s == crate::ir::EXEC + 1)
+                                && class_check_values.insert(rv)
+                            {
+                                work.push(rv);
+                            }
+                        }
+                    }
+                    Some(Def::Phi(phi)) => {
+                        for &av in &phi.args {
+                            if class_check_values.insert(av) {
+                                work.push(av);
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
         Lower {
             s,
             x,
@@ -3935,7 +3993,7 @@ impl<'a> Lower<'a> {
             mesh_call: None,
             mesh_writes: Vec::new(),
             f16_sites: Default::default(),
-            has_class_check,
+            class_check_values,
         }
     }
 
@@ -6302,6 +6360,9 @@ impl<'a> Lower<'a> {
     /// `r > k ? k : r` into `minNum` (`FMNMX`) and swallowing NaN.
     fn fract(&mut self, a: V, threshold: f32, below_one: f32) -> V {
         let r = self.unary(22, a);
+        if self.fast_fp() {
+            return r;
+        }
         let c = self.cur;
         let limit = self.s.m.f32(threshold.to_bits());
         let k = self.s.m.f32(below_one.to_bits());
@@ -6382,8 +6443,10 @@ impl<'a> Lower<'a> {
         if self.same_fsrc(inst, 0, 1) {
             return self.s.m.bin(c, Bin::Mul, a, a);
         }
+        let in_class_cone = !self.class_check_values.is_empty()
+            && inst.writes.iter().any(|(_, v)| self.class_check_values.contains(v));
         let fast = super::shader_opt() & super::FAST_MUL_LEGACY != 0
-            && !self.has_class_check
+            && !in_class_cone
             && !self.s.m.may_be_non_finite(a, 3)
             && !self.s.m.may_be_non_finite(b, 3);
         legacy_product(&mut self.s.m, c, a, b, fast)

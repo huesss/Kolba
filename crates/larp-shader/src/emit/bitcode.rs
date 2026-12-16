@@ -579,11 +579,6 @@ impl Module {
                 let inst = &self.insts[i as usize];
                 match &inst.op {
                     Op::Store(..) => has_stores = true,
-                    Op::Bin(Bin::SDiv, _, _)
-                        if matches!(self.types[inst.ty.0 as usize], TypeDef::Float) =>
-                    {
-                        strict[i as usize] = true;
-                    }
                     Op::Bin(Bin::Add | Bin::Sub | Bin::Mul, a, b)
                         if matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
                             && (self.may_be_non_finite(*a, 2)
@@ -1419,9 +1414,19 @@ impl Module {
                             && !strict_fp[i as usize]
                             && !is_fneg
                             && matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
-                            && matches!(op, Bin::Add | Bin::Sub | Bin::Mul | Bin::SDiv)
                         {
-                            w.record(2, &[rel(*a), rel(*b), *op as u64, 0x1f]);
+                            match op {
+                                Bin::Add | Bin::Sub | Bin::Mul => {
+                                    w.record(2, &[rel(*a), rel(*b), *op as u64, 0x1f]);
+                                }
+                                // Emit `nsz | arcp` (`0x18`, without `nnan`/`ninf`) on non-strict
+                                // `fdiv` so Ada emits 1-inst `MUFU.RCP` while keeping `1.0 / 0.0`
+                                // finite-check semantics intact.
+                                Bin::SDiv => {
+                                    w.record(2, &[rel(*a), rel(*b), *op as u64, 0x18]);
+                                }
+                                _ => w.record(2, &[rel(*a), rel(*b), *op as u64]),
+                            }
                         } else {
                             w.record(2, &[rel(*a), rel(*b), *op as u64]);
                         }

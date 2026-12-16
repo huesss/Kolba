@@ -46,7 +46,9 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
             rel.display()
         );
         remaining -= bytes.len() as u64;
-        if rel == Path::new("vodka.exe")
+        if rel == Path::new("kolba.exe")
+            || rel == Path::new("kolba-launcher.exe")
+            || rel == Path::new("vodka.exe")
             || rel == Path::new("larp.exe")
             || rel == Path::new("vodka-launcher.exe")
         {
@@ -56,10 +58,10 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
                 rel.display()
             );
         }
-        if rel == Path::new("vodka-launcher.exe") {
+        if rel == Path::new("kolba-launcher.exe") || rel == Path::new("vodka-launcher.exe") {
             launcher_bytes = Some(bytes);
         } else {
-            if rel == Path::new("vodka.exe") {
+            if rel == Path::new("kolba.exe") || rel == Path::new("vodka.exe") {
                 installed_vodka_exe = true;
             }
             entries.push((rel, bytes));
@@ -75,12 +77,14 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
     );
     ensure!(
         !installed_vodka_exe || launcher_bytes.is_some(),
-        "Downloaded VODKA release is missing vodka-launcher.exe"
+        "Downloaded Kolba release is missing kolba-launcher.exe"
     );
 
-    // Replace vodka.exe first so if an external game process holds a lock we abort cleanly
+    // Replace core executable first so if an external game process holds a lock we abort cleanly
     // before touching shader-replace/ or the launcher executable.
-    let core = if installed_vodka_exe {
+    let core = if entries.iter().any(|(path, _)| path == Path::new("kolba.exe")) {
+        "kolba.exe"
+    } else if installed_vodka_exe {
         "vodka.exe"
     } else {
         "larp.exe"

@@ -107,6 +107,7 @@ pub(crate) const SYNC_ALL_SHADING: u32 = 0x1000;
 // D3D12_BARRIER_ACCESS bits.
 pub(crate) const ACCESS_COMMON: u32 = 0;
 const ACCESS_CONSTANT_BUFFER: u32 = 0x2;
+const ACCESS_RENDER_TARGET: u32 = 0x8;
 pub(crate) const ACCESS_UNORDERED_ACCESS: u32 = 0x10;
 const ACCESS_DEPTH_STENCIL_WRITE: u32 = 0x20;
 pub(crate) const ACCESS_SHADER_RESOURCE: u32 = 0x80;
@@ -405,8 +406,18 @@ pub(crate) fn around(texture: &ID3D12Resource, sub: [u32; 6], layout: u32, acces
         _ => (LAYOUT_COPY_SOURCE, SYNC_COPY),
     };
     let resource = texture.as_raw();
-    // (UNDEFINED holds no access, and is left and entered with no sync.)
-    let (sync, held) = if layout == LAYOUT_UNDEFINED { (SYNC_NONE, ACCESS_NO_ACCESS) } else { (SYNC_ALL, ACCESS_COMMON) };
+    // Scope the bracket barrier to the exact stage/access of `layout` instead of
+    // emitting `SYNC_ALL / ACCESS_COMMON` (full GPU drain) on every copyback/twin read.
+    let (sync, held) = match layout {
+        LAYOUT_UNDEFINED => (SYNC_NONE, ACCESS_NO_ACCESS),
+        LAYOUT_RENDER_TARGET => (SYNC_RENDER_TARGET, ACCESS_RENDER_TARGET),
+        LAYOUT_UNORDERED_ACCESS => (SYNC_ALL_SHADING, ACCESS_UNORDERED_ACCESS),
+        LAYOUT_DEPTH_STENCIL_WRITE => (SYNC_DEPTH_STENCIL, ACCESS_DEPTH_STENCIL_WRITE),
+        LAYOUT_SHADER_RESOURCE => (SYNC_ALL_SHADING, ACCESS_SHADER_RESOURCE),
+        LAYOUT_COPY_DEST => (SYNC_COPY, ACCESS_COPY_DEST),
+        LAYOUT_COPY_SOURCE => (SYNC_COPY, ACCESS_COPY_SOURCE),
+        _ => (SYNC_ALL, ACCESS_COMMON),
+    };
     [
         Texture { sync: [sync, used], access: [held, access], layout: [layout, to], resource, sub, flags: 0 },
         Texture { sync: [used, sync], access: [access, held], layout: [to, layout], resource, sub, flags: 0 },
@@ -1635,11 +1646,27 @@ fn coalesce_batches(
             emit(&batch.globals, &batch.textures);
             continue;
         }
+        let sub_overlaps = |a: [u32; 6], b: [u32; 6]| -> bool {
+            if a[1] == 0 && b[1] == 0 {
+                return a[0] == b[0] || a[0] == u32::MAX || b[0] == u32::MAX;
+            }
+            if a[1] > 0 && b[1] > 0 {
+                let ov = |s0: u32, n0: u32, s1: u32, n1: u32| -> bool {
+                    let e0 = s0.saturating_add(n0);
+                    let e1 = s1.saturating_add(n1);
+                    s0 < e1 && s1 < e0
+                };
+                return ov(a[0], a[1], b[0], b[1])
+                    && ov(a[2], a[3], b[2], b[3])
+                    && ov(a[4], a[5], b[4], b[5]);
+            }
+            true
+        };
         let collides = !textures.is_empty()
             && batch
                 .textures
                 .iter()
-                .any(|nt| textures.iter().any(|ct| ct.resource == nt.resource));
+                .any(|nt| textures.iter().any(|ct| ct.resource == nt.resource && sub_overlaps(ct.sub, nt.sub)));
         if collides {
             flush(&mut globals, &mut textures, &mut emit);
         }

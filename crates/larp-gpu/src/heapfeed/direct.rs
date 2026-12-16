@@ -57,7 +57,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Acquire, Ordering::Relaxed, Orderin
 
 /// Bytes of a stripe: the heap's title range is cut into stripes of this
 /// size from address 0.
-const SPAN: usize = 4 << 10;
+const SPAN: usize = 1 << 10;
 
 /// `LARP_HEAP_DIRECT=1` (opt-in, default off): whether the fed heap is requested
 /// in CPU-mapped card memory (`D3D12_HEAP_TYPE_GPU_UPLOAD`). Hosts without GPU

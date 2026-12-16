@@ -259,6 +259,46 @@ pub(crate) unsafe fn record(list: &ID3D12GraphicsCommandList, prepared: &Prepare
     unsafe { record_with(pass, list, prepared) };
 }
 
+/// Records a batch of disjoint GPU-detile dispatches in two phases (one `COMMON->UAV`
+/// barrier per unique scratch arena, one root-sig/PSO bind, all dispatches in parallel,
+/// one `UAV->COPY_SOURCE` barrier per unique arena) instead of serializing 3 barriers
+/// per mip.
+// SAFETY: caller supplies an open list and keeps all prepared resources alive through execution.
+pub(crate) unsafe fn record_batch_dispatches(list: &ID3D12GraphicsCommandList, batch: &[&Prepared]) {
+    if batch.is_empty() {
+        return;
+    }
+    let Some(pass) = pass() else { return };
+    use windows::core::Interface;
+    let mut unique: smallvec::SmallVec<[&ID3D12Resource; 4]> = smallvec::SmallVec::new();
+    for p in batch {
+        if !unique.iter().any(|r| r.as_raw() == p.output.as_raw()) {
+            unique.push(&p.output);
+        }
+    }
+    let to_uav: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 4]> = unique
+        .iter()
+        .map(|r| crate::host::transition(r, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+        .collect();
+    let to_src: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 4]> = unique
+        .iter()
+        .map(|r| crate::host::transition(r, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE))
+        .collect();
+    // SAFETY: the list is open and all resources in `batch` live through the submission.
+    unsafe {
+        list.ResourceBarrier(&to_uav);
+        list.SetComputeRootSignature(&pass.root);
+        list.SetPipelineState(&pass.pipeline);
+        for prepared in batch {
+            list.SetComputeRoot32BitConstants(0, 24, prepared.params.as_ptr().cast(), 0);
+            list.SetComputeRootShaderResourceView(1, prepared.raw.GetGPUVirtualAddress() + prepared.raw_at);
+            list.SetComputeRootUnorderedAccessView(2, prepared.output.GetGPUVirtualAddress() + prepared.output_at);
+            list.Dispatch(prepared.params[0].div_ceil(64), prepared.params[1], 1);
+        }
+        list.ResourceBarrier(&to_src);
+    }
+}
+
 // SAFETY: caller supplies an open list and keeps prepared resources alive through execution.
 unsafe fn record_with(pass: &Pass, list: &ID3D12GraphicsCommandList, prepared: &Prepared) {
     // SAFETY: the list is open, the resources live through the submission, and

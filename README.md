@@ -43,28 +43,34 @@ Kolba integrates an extensive set of engine, GPU, memory, and shader compiler op
 
 ---
 
+## Release History
+
+- **`v0.2.0` (Release — R29):** First full release based on the **R29** engine build (`barriers.rs`, `host.rs`, `draw.rs`, `detile_gpu.rs`, `heapfeed`, `frame.rs`, `dstorage`, `larp-shader` `bitcode`/`opt`/`lower` improvements), fixed GitHub self-updater (`kolba-win64.zip`), Inter Vercel/Stripe B&W launcher UI, and **Series X on 8 GB VRAM** capability.
+- **`v0.1.0` (Alpha):** Initial alpha port & launcher rebrand (pre-R29 builds).
+
 ## Benchmarks (RTX 4060 8 GB + Ryzen 5 7500F)
 
-Measured on **NVIDIA GeForce RTX 4060 8 GB**, **AMD Ryzen 5 7500F**, **32 GB DDR5**, Xbox Series S profile, **2560×1440**, **Hardware RT ON**, **Frame Generation OFF**, **DLSS Preset E**, full texture detail, warm cache, zero graphics cuts.
+Measured on **NVIDIA GeForce RTX 4060 8 GB**, **AMD Ryzen 5 7500F**, **32 GB DDR5**, **2560×1440**, **Hardware RT ON**, **Frame Generation OFF**, **DLSS Preset E**, full texture detail, warm cache, zero graphics cuts.
 
-### 1:1 City Comparison — Kolba vs VODKA v0.7.0 (`2560×1440`, DLSS `0.50` / `1280×720`)
+### 1:1 City / 4-Scene Comparison — Kolba v0.2.0 (R29) vs VODKA v0.7.0 (`2560×1440`, DLSS `0.50` / `1280×720`)
 
-| Build | City Avg FPS | p50 | p95 | p99 | VRAM / Pressure |
-| --- | ---: | ---: | ---: | ---: | --- |
-| **VODKA v0.7.0** (`ad61e45`, city) | `23.38 fps` | `42.7 ms` | `50.0 ms` | `59.6 ms` | `~6,359 MB` (pressure ≥3) |
-| **Early fork baseline** (R18, `vice-bench`) | `25.78 fps` | `39.1 ms` | `43.8 ms` | `57.1 ms` | `~5,777 MB` (`level=0`) |
-| **Kolba (current)** (`vice-bench`, `scale=0.50`) | **`28.19 fps`** (`29.04` drive) | **`35.0 ms`** | **`39.1 ms`** | **`46.4 ms`** | **`~5,624 MB`** (`level=0`) |
-| **Delta vs VODKA v0.7.0** | **+4.81 fps (+20.6%)** | **-7.7 ms** | **-10.9 ms** | **-13.2 ms** | **-735 MB** |
+| Build | Profile | Avg FPS | p50 | p95 | p99 | `≤33.3 ms` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| **VODKA v0.7.0** (`ad61e45`, city) | Series S | `23.38 fps` | `42.7 ms` | `50.0 ms` | `59.6 ms` | — |
+| **Kolba v0.1.0 Alpha** (pre-R29) | Series S | `28.19 fps` | `35.0 ms` | `39.1 ms` | `46.4 ms` | `27.6%` |
+| **Kolba v0.2.0 (R29)** (`0.50` / 720p→1440p) | Series S | **`28.74 fps`** (`29.26` drive) | **`33.7 ms`** | **`40.3 ms`** | **`49.2 ms`** | **`41.8%`** |
+| **Kolba v0.2.0 (R29)** (`0.50`, Series X on 8 GB!) | Series X | **`27.73 fps`** | **`35.6 ms`** | **`41.6 ms`** | **`51.3 ms`** | `26.3%` |
+| **Delta v0.2.0 vs VODKA v0.7.0** | Series S | **+5.36 fps (+22.9%)** | **-9.0 ms** | **-9.7 ms** | **-10.4 ms** | — |
 
-### 4-Scene Route on Daily Config (`2560×1440`, DLSS Preset E `0.42` / `1072×608`, 30 FPS Cap)
+### 4-Scene Route on Daily Config — Kolba v0.2.0 (R29, `2560×1440`, DLSS Preset E `0.45` / `1152×648`, 30 FPS Cap)
 
-| Scene | Avg Draws | FPS | p50 | p95 | p99 |
+| Scene | FPS | p50 | p95 | p99 | `≤33.3 ms` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `static_city` | 8,872 | **30.00** | `33.3 ms` | `34.4 ms` | `34.7 ms` |
-| `city_drive` | 7,324 | **29.86** | `33.4 ms` | `42.4 ms` | `51.1 ms` |
-| `ocean_beach` | 4,776 | **29.67** | `33.4 ms` | `44.0 ms` | `57.4 ms` |
-| `bay_skyline` | 6,270 | **30.00** | `33.3 ms` | `34.4 ms` | `37.0 ms` |
-| **All 4 scenes (77 s)** | **6,554** | **29.82** | **`33.3 ms`** | **`38.3 ms`** | **`49.4 ms`** |
+| `static_city` | **28.77** | `34.8 ms` | `35.7 ms` | `35.9 ms` | `1.6%` |
+| `city_drive` | **29.74** | `33.0 ms` | `41.5 ms` | `54.5 ms` | `64.1%` |
+| `ocean_beach` | **30.00** | `33.3 ms` | `34.8 ms` | `42.9 ms` | `61.7%` |
+| `bay_skyline` | **29.86** | `33.4 ms` | `34.9 ms` | `37.8 ms` | `56.2%` |
+| **All 4 scenes (R29)** | **29.65** | **`33.5 ms`** | **`35.9 ms`** | **`45.1 ms`** | **`49.3%`** |
 
 ---
 
