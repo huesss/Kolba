@@ -1985,6 +1985,13 @@ button.btn {
   color: #ffffff !important;
 }
 
+.btn:active:not(:disabled),
+.kolba-preset-btn:active,
+.nav-item:active,
+.seg-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
 .btn.sm {
   height: 26px !important;
   min-height: 26px !important;
@@ -1993,6 +2000,7 @@ button.btn {
 }
 
 .btn.primary,
+button.btn.primary,
 .btn-launch {
   height: 32px !important;
   min-height: 32px !important;
@@ -2009,9 +2017,50 @@ button.btn {
 }
 
 .btn.primary:hover:not(:disabled),
+button.btn.primary:hover:not(:disabled),
 .btn-launch:hover:not(:disabled) {
-  background: #e5e5e5 !important;
-  border-color: #e5e5e5 !important;
+  background: #e2e2e2 !important;
+  border-color: #e2e2e2 !important;
+  color: #000000 !important;
+}
+
+.btn.primary svg,
+button.btn.primary svg,
+.btn-launch svg {
+  color: #000000 !important;
+}
+
+/* Minimal Vercel / Stripe micro-animations */
+@keyframes kolbaFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+#pane > * {
+  animation: kolbaFadeSlide 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn,
+button.btn,
+.kolba-preset-btn,
+.nav-item,
+.seg-btn,
+.rail-link,
+.rail-update-btn,
+.select-native,
+select,
+input {
+  transition:
+    background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 100ms cubic-bezier(0.16, 1, 0.3, 1) !important;
 }
 
 /* Clean aligned cards, rows, and segmented controls */
