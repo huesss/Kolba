@@ -39,12 +39,51 @@ Kolba integrates an extensive set of engine, GPU, memory, and shader compiler op
 
 ---
 
-## Requirements
+## System Requirements & Hardware Tiers
 
 - **OS:** Windows 10 or 11 x64 (experimental Linux support via Proton/umu or Wine + vkd3d-proton; see [linux/README.md](linux/README.md)).
-- **CPU:** x86-64-v3 CPU with AVX2.
-- **GPU:** Direct3D 12 GPU and driver with Enhanced Barriers, Shader Model 6.6, Resource Binding Tier 3 (direct descriptor indexing), and 32-lane waves. Hardware ray tracing requires DXR. NVIDIA GeForce RTX is the primary tested configuration; AMD Radeon RDNA 2+ is experimental.
+- **CPU:** x86-64-v3 CPU with AVX2 (6+ cores strongly recommended).
+- **GPU:** Direct3D 12 GPU and driver with Enhanced Barriers, Shader Model 6.6, Resource Binding Tier 3 (direct descriptor indexing), and 32-lane waves. Hardware ray tracing requires DXR. NVIDIA GeForce RTX is the primary tested configuration; GTX 16-series (Turing, no RT) works via FSR; AMD Radeon RDNA 2+ is experimental.
 - **Runtimes:** Microsoft Direct3D 12 Agility SDK 1.620.2 (plus optional DLSS, Streamline, MFG-Unlocker, FidelityFX, and SDL3 via `scripts/get-runtimes.ps1`).
+
+### Recommended Profiles by PC Tier
+
+| Tier | Example GPU / VRAM | CPU / RAM | Profile & Resolution | Upscaler & Scale | Target FPS |
+| --- | --- | --- | --- | --- | --- |
+| **Entry (No RT, 6 GB)** | GTX 1660 Super / RTX 2060 6 GB | 6C/12T, 16 GB RAM + 16 GB pagefile | `series-s`, **1920×1080** | **FSR**, `0.45` (`~864×486` internal) | **Stable 30 FPS** |
+| **Mid (8 GB RTX)** | RTX 3060 Ti / 3070 / 4060 8 GB | 6C/12T (Ryzen 5 5600 / 7500F), 16–32 GB RAM | `series-s`, **1920×1080** or **2560×1440** | **DLSS** Quality (`0.67`) at 1080p or Performance (`0.50`) at 1440p | **30–45+ FPS** (60+ w/ FG) |
+| **High (12+ GB RTX)** | RTX 4070 / 4070 Super / 4080 / 5070+ | 8C/16T, 32 GB RAM | `series-s` or `series-x`, **2560×1440** | **DLSS** Quality (`0.67`) or DLAA (`1.0`) | **45–60+ FPS** (90–120+ w/ FG) |
+| **AMD Radeon (Exp.)** | RX 6700 XT / 7700 XT / 7800 XT (12–16 GB) | 6C/12T+, 16–32 GB RAM | `series-s`, **1920×1080** | **FSR** Quality (`0.67`) or Balanced (`0.58`), NVIDIA features off | **30–45+ FPS** |
+
+> **Note on 6 GB cards (e.g. GTX 1660 Super):** Turing GTX cards have no hardware RT cores and no DLSS, so use **FSR** with `LARP_UPSCALER_SCALE=0.45`, `--console series-s`, `texture_detail = 1 level down` (or `2 levels down` in heavy city areas), and `LARP_ASYNC_COMPUTE=0` for stable 30 FPS frametimes.
+
+### Ready-to-Use Preset: GTX 1660 Super (6 GB, No RT, Stable 30 FPS @ 1080p)
+
+```powershell
+# Download D3D12 + FSR runtimes once:
+# .\scripts\get-runtimes.ps1 -Components D3D12,FSR
+
+$env:LARP_FSR_PATH               = Join-Path $PWD.Path 'fsr'
+$env:LARP_RESOLUTION             = '1920x1080'
+$env:LARP_FRAME_RATE             = '30'
+$env:LARP_UPSCALER               = 'fsr'
+$env:LARP_UPSCALER_SCALE         = '0.45'      # ~864x486 -> 1080p (accepts any float 0.33..1.0)
+$env:LARP_SHARPENING             = '0.3'       # FSR RCAS sharpening
+$env:LARP_TEXTURE_DETAIL         = '1 level down' # use '2 levels down' if VRAM hits 6 GB in city
+$env:LARP_REFLEX                 = 'on'
+$env:LARP_FRAME_GENERATION       = 'off'       # keep off on 6 GB VRAM for rock-solid 30 FPS pacing
+
+# Kolba engine & VRAM optimizations
+$env:LARP_HEAP_DIRECT            = '0'
+$env:LARP_HEAP_SCATTER           = '1'
+$env:LARP_OBJECT_DIRECT          = '1'
+$env:LARP_COALESCE_LIST_BARRIERS = '1'
+$env:LARP_EARLY_DEPTH_RECOVER    = '1'
+$env:LARP_ASYNC_COMPUTE          = '0'         # avoids WDDM cross-queue stalls on Turing
+$env:LARP_PENDING_CLOSES         = '64'
+
+.\target\release\larp.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
+```
 
 ---
 
