@@ -511,6 +511,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     if launch.dlss_preset != DEFAULT {
         child.env("LARP_DLSS_PRESET", &launch.dlss_preset);
     }
+    if let Some(scale) = launch.upscaler_scale.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        child.env("LARP_UPSCALER_SCALE", scale);
+    }
     if launch.dlss_int8 != "off" {
         let dir = resolve_runtime_dir(root, &paths.game_dir, "dlss-int8", "dlssg_sm86.dll")
             .unwrap_or_else(|| root.join("dlss-int8"));
@@ -530,7 +533,11 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     }
 
     child
-        .env("LARP_RT", "hardware")
+        .env("LARP_RT", if launch.rt == "off" { "off" } else { "hardware" })
+        .env("LARP_OBJECT_DIRECT", "1")
+        .env("LARP_EARLY_DEPTH_RECOVER", "1")
+        .env("LARP_BARRIER_MERGE", "1")
+        .env("LARP_PENDING_CLOSES", "64")
         .env(
             "LARP_SUBRENDER_WORKERS",
             launch.subrender_workers.to_string(),

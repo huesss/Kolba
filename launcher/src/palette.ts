@@ -36,6 +36,29 @@ export const CORE_TOKEN_KEYS = ['bg', 'surface', 'fg', 'accent'] as const
 
 export const PALETTE_PRESETS: PalettePreset[] = [
   {
+    id: 'vercel',
+    backendPreset: 'vercel',
+    name: 'Vercel Monochrome',
+    tagline: 'Pure black & white, hairline borders',
+    scheme: 'dark',
+    tokens: {
+      bg: '#000000',
+      'bg-elevated': '#0a0a0a',
+      surface: '#111111',
+      'surface-hover': '#1a1a1a',
+      border: '#222222',
+      'border-strong': '#3c3c3c',
+      fg: '#ededed',
+      'fg-muted': '#888888',
+      'fg-subtle': '#555555',
+      accent: '#ffffff',
+      'accent-fg': '#000000',
+      ok: '#22c55e',
+      warn: '#eab308',
+      danger: '#ef4444',
+    },
+  },
+  {
     id: 'ember',
     backendPreset: 'ember',
     name: 'Ember',
@@ -205,7 +228,7 @@ export function detectActivePreset(theme: Theme): PresetId {
   const found = PALETTE_PRESETS.find(
     preset => preset.id !== 'ink' && preset.backendPreset === theme.preset,
   )
-  return found ? found.id : 'ember'
+  return found ? found.id : 'vercel'
 }
 
 export function hasCustomTokenOverrides(theme: Theme): boolean {

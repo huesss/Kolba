@@ -23,6 +23,24 @@
  * ============================================================================ */
 
 :root,
+:root[data-theme="vercel"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --bg-elevated: #0a0a0a;
+  --surface: #111111;
+  --surface-hover: #1a1a1a;
+  --border: #222222;
+  --border-strong: #3c3c3c;
+  --fg: #ededed;
+  --fg-muted: #888888;
+  --fg-subtle: #555555;
+  --accent: #ffffff;
+  --accent-fg: #000000;
+  --ok: #22c55e;
+  --warn: #eab308;
+  --danger: #ef4444;
+}
+
 :root[data-theme="ember"] {
   color-scheme: dark;
   --bg: #0c0b0a;

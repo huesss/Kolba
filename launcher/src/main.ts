@@ -1,4 +1,5 @@
 import { runtimePlan, vendor } from './runtimePlan'
+import kolbaLogoUrl from './assets/kolba-logo.png'
 import { updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
@@ -738,7 +739,7 @@ function getPageTitleHtml(): string {
   if (tab !== 'Play') return esc(t(tab))
   if (process?.active && process.kind === 'play') return tx('Playing')
   if (process?.active && process.kind === 'shaders') return esc(t('Prepare Shaders'))
-  if (!ready) return tx('Set up VODKA')
+  if (!ready) return tx('Set up Kolba')
   return esc(t('Ready to play'))
 }
 
@@ -747,7 +748,7 @@ function getTopbarSubtitle(): string {
     case 'Play':
       return ready
         ? t('Changes save automatically')
-        : t('Select the game folder and vodka.exe.')
+        : t('Select the game folder and kolba.exe.')
     case 'Setup':
       return t('Check your PC for common problems.')
     case 'Settings':
@@ -1162,7 +1163,7 @@ function renderFirstRunSetup(): string {
         <li class="setup-step ${step2Done ? 'done' : step1Done ? 'now' : ''}">
           <span class="step-num">${step2Done ? icons.check : '2'}</span>
           <div class="step-copy">
-            <strong>${tx('Locate vodka.exe')}</strong>
+            <strong>${tx('Locate kolba.exe')}</strong>
             <small class="${pathStates.larpExe.state === 'error' ? 'bad' : ''}">${esc(
               step2Done ? config.paths.larpExe : pathStates.larpExe.state === 'error' ? backendText(pathStates.larpExe.detail) : t('Found automatically when placed beside the launcher'),
             )}</small>
@@ -1288,6 +1289,7 @@ function renderQuickGraphicsInner(): string {
       </div>`
 
   return `
+    ${renderKolbaPresetsBar()}
     <div class="quick-grid">
       ${row(
         t('Console profile'),
@@ -1295,6 +1297,14 @@ function renderQuickGraphicsInner(): string {
         renderSegmentedHtml('option', 'console', config.launch.console, [
           { value: 'series-s', label: 'Series S' },
           { value: 'series-x', label: 'Series X' },
+        ]),
+      )}
+      ${row(
+        t('Ray Tracing'),
+        t('Off for GTX cards (1660 Super, 1080) without hardware RT.'),
+        renderSegmentedHtml('option', 'rt', config.launch.rt || 'hardware', [
+          { value: 'hardware', label: 'Hardware RT' },
+          { value: 'off', label: 'Off (GTX)' },
         ]),
       )}
       ${row(t('Resolution'), t('Size of the game window.'), renderResolutionSelectHtml('quick-resolution'))}
@@ -3466,6 +3476,204 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
   setLaunchOptionValue(key, value)
 }
 
+function applyKolbaGpuPreset(id: string): void {
+  const p = KOLBA_GPU_PRESETS.find(item => item.id === id)
+  if (!p) return
+  config.launch.console = p.console
+  config.launch.resolution = p.resolution
+  config.launch.rt = p.rt
+  config.launch.upscalerScale = p.upscalerScale
+  config.launch.dlssPreset = p.dlssPreset
+  config.launch.asyncCompute = p.asyncCompute
+  config.launch.useMfgUnlocker = p.useMfgUnlocker
+  config.launch.streamBudget = p.streamBudget
+  void saveConfig(`${p.label}`).catch(() => undefined)
+
+  for (const [k, v] of Object.entries(p.settings)) {
+    pendingSettingWrites[k] = v
+    values[k] = v
+  }
+  void flushSettingWrites(`${p.label} (${p.tag})`)
+  updateQuickGraphics()
+  refreshSettingsViewPreservingFocus()
+}
+
+interface KolbaGpuPreset {
+  id: string
+  label: string
+  tag: string
+  console: string
+  resolution: string
+  rt: 'hardware' | 'off'
+  upscalerScale: string | null
+  dlssPreset: string
+  asyncCompute: boolean
+  useMfgUnlocker: boolean
+  streamBudget: number | null
+  settings: Record<string, string>
+}
+
+const KOLBA_GPU_PRESETS: KolbaGpuPreset[] = [
+  {
+    id: 'gtx1660s',
+    label: 'GTX 1660 Super',
+    tag: 'No RT · 1080p 30',
+    console: 'series-s',
+    resolution: '1920x1080',
+    rt: 'off',
+    upscalerScale: '0.45',
+    dlssPreset: 'default',
+    asyncCompute: false,
+    useMfgUnlocker: false,
+    streamBudget: null,
+    settings: {
+      upscaler: 'fsr',
+      upscaler_mode: 'performance',
+      upscaler_sharpening: '0.3',
+      texture_detail: '1 level down',
+      frame_rate: '30',
+      frame_generation: 'off',
+      reflex: 'on',
+    },
+  },
+  {
+    id: 'gtx1080',
+    label: 'GTX 1080',
+    tag: 'No RT · 1080p 30',
+    console: 'series-s',
+    resolution: '1920x1080',
+    rt: 'off',
+    upscalerScale: '0.50',
+    dlssPreset: 'default',
+    asyncCompute: false,
+    useMfgUnlocker: false,
+    streamBudget: null,
+    settings: {
+      upscaler: 'fsr',
+      upscaler_mode: 'performance',
+      upscaler_sharpening: '0.2',
+      texture_detail: 'full',
+      frame_rate: '30',
+      frame_generation: 'off',
+      reflex: 'on',
+    },
+  },
+  {
+    id: 'rtx3070',
+    label: 'RTX 3070',
+    tag: '1080p · RT',
+    console: 'series-s',
+    resolution: '1920x1080',
+    rt: 'hardware',
+    upscalerScale: null,
+    dlssPreset: 'K',
+    asyncCompute: true,
+    useMfgUnlocker: true,
+    streamBudget: null,
+    settings: {
+      upscaler: 'dlss',
+      upscaler_mode: 'quality',
+      upscaler_sharpening: '0.2',
+      texture_detail: 'full',
+      frame_rate: '60',
+      frame_generation: 'off',
+      reflex: 'on',
+    },
+  },
+  {
+    id: 'rtx4060_1440',
+    label: 'RTX 4060',
+    tag: '1440p · 30',
+    console: 'series-s',
+    resolution: '2560x1440',
+    rt: 'hardware',
+    upscalerScale: '0.42',
+    dlssPreset: 'E',
+    asyncCompute: true,
+    useMfgUnlocker: false,
+    streamBudget: 4000,
+    settings: {
+      upscaler: 'dlss',
+      upscaler_mode: 'performance',
+      upscaler_sharpening: 'off',
+      texture_detail: 'full',
+      frame_rate: '30',
+      frame_generation: 'off',
+      reflex: 'off',
+    },
+  },
+  {
+    id: 'rtx4060_1080_fg',
+    label: 'RTX 4060',
+    tag: '1080p · 60 FG',
+    console: 'series-s',
+    resolution: '1920x1080',
+    rt: 'hardware',
+    upscalerScale: null,
+    dlssPreset: 'K',
+    asyncCompute: true,
+    useMfgUnlocker: true,
+    streamBudget: null,
+    settings: {
+      upscaler: 'dlss',
+      upscaler_mode: 'balanced',
+      upscaler_sharpening: '0.3',
+      texture_detail: 'full',
+      frame_rate: '60',
+      frame_generation: '2x',
+      frame_generator: 'dlss',
+      reflex: 'on',
+    },
+  },
+  {
+    id: 'rtx5060',
+    label: 'RTX 5060',
+    tag: '1440p · 60 FG',
+    console: 'series-s',
+    resolution: '2560x1440',
+    rt: 'hardware',
+    upscalerScale: null,
+    dlssPreset: 'K',
+    asyncCompute: true,
+    useMfgUnlocker: true,
+    streamBudget: null,
+    settings: {
+      upscaler: 'dlss',
+      upscaler_mode: 'performance',
+      upscaler_sharpening: '0.2',
+      texture_detail: 'full',
+      frame_rate: '60',
+      frame_generation: '2x',
+      frame_generator: 'dlss',
+      reflex: 'on',
+    },
+  },
+]
+
+function renderKolbaPresetsBar(): string {
+  const activeScale = config.launch.upscalerScale ?? ''
+  return `
+    <div class="kolba-presets-bar">
+      <div class="kolba-presets-head">
+        <span class="kolba-presets-title">GPU Presets</span>
+        <span class="kolba-presets-sub">${activeScale ? `Scale: ${esc(activeScale)}` : 'One-click tuned profiles'}</span>
+      </div>
+      <div class="kolba-presets-grid">
+        ${KOLBA_GPU_PRESETS.map(p => {
+          const isMatch =
+            config.launch.resolution === p.resolution &&
+            (config.launch.rt || 'hardware') === p.rt &&
+            (config.launch.upscalerScale ?? null) === p.upscalerScale &&
+            settingValue('upscaler') === p.settings.upscaler
+          return `<button type="button" class="kolba-preset-btn${isMatch ? ' is-active' : ''}" data-action="apply-gpu-preset" data-preset="${p.id}">
+            <span>${esc(p.label)}</span>
+            <span class="kolba-preset-tag">${esc(p.tag)}</span>
+          </button>`
+        }).join('')}
+      </div>
+    </div>`
+}
+
 function applyBestPreset(): void {
   const nvidia = isNvidiaGpu()
   if (nvidia) {
@@ -3991,6 +4199,9 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     }
     case 'open-logs':
       await invoke<void>('open_logs')
+      break
+    case 'apply-gpu-preset':
+      applyKolbaGpuPreset(triggerBtn?.dataset.preset ?? '')
       break
     case 'open-link':
       await invoke<void>('open_link', { name: triggerBtn?.dataset.link ?? '' })
@@ -4765,9 +4976,12 @@ function mountShell(): void {
 
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
-          <div class="wordmark" data-tauri-drag-region aria-label="VODKA ${tx('by skuza')}">
-            <span class="wordmark-name" data-tauri-drag-region>VODKA</span>
-            <span class="wordmark-by" data-tauri-drag-region>${tx('by skuza')}</span>
+          <div class="wordmark" data-tauri-drag-region aria-label="Kolba">
+            <img class="wordmark-logo" src="${kolbaLogoUrl}" alt="Kolba" data-tauri-drag-region />
+            <div class="wordmark-text" data-tauri-drag-region>
+              <span class="wordmark-name" data-tauri-drag-region>Kolba</span>
+              <span class="wordmark-by" data-tauri-drag-region>v0.1.0 · larp fork</span>
+            </div>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${TABS.map(
@@ -4786,13 +5000,9 @@ function mountShell(): void {
           </nav>
           <div class="rail-footer">
             <div class="rail-links">
-              <button type="button" class="rail-link fluxer" data-action="open-link" data-link="fluxer" title="${tx('Join the VODKA server on Fluxer')}">
+              <button type="button" class="rail-link" data-action="open-link" data-link="github" title="huesss/Kolba on GitHub">
                 <span class="rail-link-icon">${icons.chat}</span>
-                <span class="rail-link-text"><strong>${tx('Join Fluxer')}</strong><small>${tx('VODKA community')}</small></span>
-              </button>
-              <button type="button" class="rail-link kofi" data-action="open-link" data-link="kofi" title="${tx('Support VODKA on Ko-fi')}">
-                <span class="rail-link-icon">${icons.kofi}</span>
-                <span class="rail-link-text"><strong>${tx('Support VODKA')}</strong><small>${tx('Buy me a Ko-fi')}</small></span>
+                <span class="rail-link-text"><strong>GitHub</strong><small>huesss/Kolba</small></span>
               </button>
             </div>
             <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="${tx('Check for updates (GitHub, mirror git.gtahub.st)')}">

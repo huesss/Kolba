@@ -1,6 +1,10 @@
+<p align="left">
+  <img src=".github/assets/kolba-logo.png" alt="Kolba" width="64" />
+</p>
+
 # Kolba
 
-**Kolba** is a high-performance standalone Windows x64 (with experimental Linux support) **analog and fork of [VODKA](https://github.com/skuza-oss/vodka)** (`larp` — an Xbox Series compatibility layer). Built on top of VODKA v0.7.0, Kolba focuses on maximizing native frame rates, eliminating micro-stutters and WDDM/GPU stalls, optimizing 8 GB VRAM stability, and speeding up shader compilation and execution — with **zero graphics downgrades**.
+**Kolba** is a high-performance standalone Windows x64 (with experimental Linux support) **analog and fork of [VODKA](https://github.com/skuza-oss/vodka)** (`larp` — an Xbox Series compatibility layer). Built on top of VODKA v0.7.0, Kolba ships with a monochrome Vercel-style GUI launcher (`kolba-launcher.exe`), one-click GPU presets (including **GTX No-RT** support via `LARP_RT=off`), and ready-to-use `.bat` launchers under `presets/`.
 
 **This repository contains complete source code only — no original game files, game code, game assets, saves, caches, debug logs, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. Replacement HLSL shaders are written by hand or adapted from the layer's own shader translation output (see `shaders/replace/README.md`).
 
