@@ -13,35 +13,35 @@
  * ============================================================================ */
 
 @font-face {
-  font-family: Archivo;
-  src: url(./fonts/archivo-latin.woff2) format("woff2");
+  font-family: Inter;
+  src: url(./fonts/inter-cyrillic.woff2) format("woff2");
   font-weight: 100 900;
-  font-stretch: 62% 125%;
   font-style: normal;
-  font-display: block;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 
 @font-face {
-  font-family: Archivo;
-  src: url(./fonts/archivo-italic-latin.woff2) format("woff2");
+  font-family: Inter;
+  src: url(./fonts/inter-latin.woff2) format("woff2");
   font-weight: 100 900;
-  font-stretch: 62% 125%;
-  font-style: italic;
-  font-display: block;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 :root {
-  --font-sans: Archivo, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-display: Archivo, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  --r: 8px;
-  --r-in: 6px;
-  --radius-xs: var(--r-in);
-  --radius-sm: var(--r);
-  --radius-md: 10px;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --r: 6px;
+  --r-in: 5px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --rail-width: 212px;
+  --rail-width: 200px;
   --titlebar-height: 32px;
-  --footer-height: 72px;
+  --footer-height: 56px;
 
   /* derived surfaces: frame (darkest) / page / raised controls */
   --frame: var(--bg);
@@ -1774,133 +1774,295 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 
 
 /* ============================================================================
- * Kolba — Vercel / Stripe Monochrome UI Overrides
- * Crisp 1px hairlines, compact tactile buttons, zero visual noise.
+ * Kolba — Vercel / Stripe Monochrome UI (Inter, zero visual clutter)
  * ============================================================================ */
 
 :root {
-  --r: 6px;
-  --r-in: 5px;
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --footer-height: 58px;
-  --page: var(--bg-elevated);
-  --line: var(--border);
+  --page: #0a0a0a;
+  --frame: #000000;
+  --raise: #111111;
+  --raise-hi: #1a1a1a;
+  --line: #1f1f1f;
 }
 
+html,
+body {
+  font: 400 13px/1.45 var(--font-sans) !important;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Clean horizontal left-aligned Kolba wordmark (no pill, no uppercase, no stretch) */
 .wordmark {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 16px 16px 14px;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 9px !important;
+  padding: 10px 10px 18px !important;
 }
 
 .wordmark-logo {
-  width: 26px;
-  height: 26px;
+  width: 20px;
+  height: 20px;
   object-fit: contain;
   flex-shrink: 0;
-  filter: grayscale(100%) brightness(1.35) contrast(1.2);
+  filter: grayscale(100%) brightness(1.6) contrast(1.25);
 }
 
 .wordmark-text {
   display: flex;
-  flex-direction: column;
-  line-height: 1.1;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1;
 }
 
 .wordmark-name {
+  font-family: var(--font-sans) !important;
   font-style: normal !important;
-  font-weight: 700;
-  font-size: 16px;
-  letter-spacing: -0.02em;
-  color: var(--fg);
+  font-weight: 600 !important;
+  font-stretch: normal !important;
+  font-size: 15px !important;
+  line-height: 1 !important;
+  letter-spacing: -0.02em !important;
+  text-transform: none !important;
+  color: #ffffff !important;
 }
 
 .wordmark-by {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--fg-muted);
-  letter-spacing: 0.01em;
+  background: transparent !important;
+  color: #666666 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  font-size: 11px !important;
+  font-weight: 400 !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  line-height: 1 !important;
 }
 
-/* Compact Vercel / Stripe buttons & controls */
+/* Clean typography hierarchy (Inter, no heavy 900 weights) */
+.page-head {
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid #1a1a1a;
+}
+
+.page-title {
+  font-family: var(--font-sans) !important;
+  font-size: 20px !important;
+  font-weight: 600 !important;
+  font-stretch: normal !important;
+  letter-spacing: -0.025em !important;
+  text-transform: none !important;
+  color: #ffffff !important;
+  line-height: 1.25 !important;
+}
+
+.page-meta {
+  font-size: 12.5px !important;
+  color: #777777 !important;
+  margin-top: 3px !important;
+}
+
+.section-title,
+.card-title,
+.adv-section-title,
+.adv-group-title {
+  font-family: var(--font-sans) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.01em !important;
+  text-transform: none !important;
+  color: #a1a1a1 !important;
+}
+
+/* Sidebar navigation & monochrome footer (kills purple button & white update brick) */
+.rail {
+  border-right: 1px solid #1a1a1a !important;
+  padding: 6px 10px 10px !important;
+}
+
+.nav-item {
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 0 9px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  border-radius: 6px !important;
+  border: 1px solid transparent !important;
+  color: #888888 !important;
+  transition: background 100ms ease, color 100ms ease !important;
+}
+
+.nav-item:hover {
+  background: #111111 !important;
+  color: #ededed !important;
+}
+
+.nav-item[aria-selected="true"] {
+  background: #161616 !important;
+  border-color: #262626 !important;
+  color: #ffffff !important;
+}
+
+.rail-footer {
+  gap: 6px !important;
+  padding-top: 10px !important;
+  border-top: 1px solid #1a1a1a !important;
+}
+
+.rail-link,
+.rail-link.fluxer,
+.rail-link.kofi {
+  background: transparent !important;
+  border: 1px solid #222222 !important;
+  color: #a1a1a1 !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+}
+
+.rail-link:hover {
+  background: #141414 !important;
+  border-color: #383838 !important;
+  color: #ffffff !important;
+}
+
+.rail-link-text strong {
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: inherit !important;
+}
+
+.rail-link-text small {
+  display: none !important;
+}
+
+.rail-update-btn,
+.rail-update-btn.has-update {
+  background: transparent !important;
+  border: 1px solid #222222 !important;
+  color: #888888 !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 10px !important;
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  border-radius: 6px !important;
+}
+
+.rail-update-btn:hover {
+  background: #141414 !important;
+  border-color: #383838 !important;
+  color: #ededed !important;
+}
+
+/* Crisp Vercel / Stripe compact buttons */
 .btn,
 button.btn {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 11px;
-  font-size: 12.5px;
-  font-weight: 500;
-  letter-spacing: -0.005em;
-  border-radius: var(--r);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--fg);
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 0 12px !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.01em !important;
+  border-radius: 6px !important;
+  border: 1px solid #262626 !important;
+  background: #111111 !important;
+  color: #ededed !important;
+  box-shadow: none !important;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease !important;
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
+  background: #1c1c1c !important;
+  border-color: #3e3e3e !important;
+  color: #ffffff !important;
 }
 
 .btn.sm {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 9px;
-  font-size: 12px;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 9px !important;
+  font-size: 12px !important;
 }
 
 .btn.primary,
 .btn-launch {
-  height: 34px;
-  min-height: 34px;
-  padding: 0 18px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 16px !important;
+  font-family: var(--font-sans) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
   text-transform: none !important;
-  border-radius: var(--r);
-  background: var(--accent);
-  color: var(--accent-fg);
-  border: 1px solid var(--accent);
+  border-radius: 6px !important;
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: 1px solid #ffffff !important;
 }
 
 .btn.primary:hover:not(:disabled),
 .btn-launch:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, var(--bg));
-  border-color: color-mix(in srgb, var(--accent) 88%, var(--bg));
+  background: #e5e5e5 !important;
+  border-color: #e5e5e5 !important;
+}
+
+/* Clean aligned cards, rows, and segmented controls */
+.actionbar {
+  border-top: 1px solid #1a1a1a !important;
+  padding: 0 16px !important;
+}
+
+.quick-grid {
+  border: 1px solid #1f1f1f;
+  border-radius: 8px;
+  background: #080808;
+  padding: 0 14px;
+}
+
+.quick-row {
+  padding: 10px 0 !important;
+  border-bottom: 1px solid #171717 !important;
+}
+
+.quick-row:last-child {
+  border-bottom: 0 !important;
 }
 
 .segmented {
-  padding: 2px;
-  gap: 2px;
-  border-radius: var(--r);
-  border: 1px solid var(--border);
-  background: var(--bg);
+  padding: 2px !important;
+  gap: 2px !important;
+  border-radius: 6px !important;
+  border: 1px solid #222222 !important;
+  background: #000000 !important;
 }
 
 .seg-btn {
-  height: 24px;
-  min-height: 24px;
-  padding: 0 9px;
-  font-size: 12px;
-  font-weight: 500;
-  border-radius: 4px;
-  color: var(--fg-muted);
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 9px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  border-radius: 4px !important;
+  color: #888888 !important;
 }
 
 .seg-btn:hover:not(:disabled) {
-  color: var(--fg);
+  color: #ededed !important;
 }
 
 .seg-btn[aria-pressed="true"],
 .seg-btn.is-active {
-  background: var(--accent);
-  color: var(--accent-fg);
-  font-weight: 600;
+  background: #ffffff !important;
+  color: #000000 !important;
+  font-weight: 600 !important;
 }
 
 .select-native,
@@ -1908,35 +2070,21 @@ button.btn {
 input[type="text"],
 input[type="number"],
 select {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 9px;
-  font-size: 12.5px;
-  border-radius: var(--r);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg);
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 0 9px !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  border-radius: 6px !important;
+  border: 1px solid #262626 !important;
+  background: #0a0a0a !important;
+  color: #ededed !important;
 }
 
 .select-native:hover:not(:disabled),
 select:hover:not(:disabled),
 input:hover:not(:disabled) {
-  border-color: var(--border-strong);
-}
-
-.nav-item {
-  height: 32px;
-  padding: 0 10px;
-  font-size: 13px;
-  font-weight: 500;
-  border-radius: var(--r);
-  border: 1px solid transparent;
-}
-
-.nav-item[aria-selected="true"] {
-  background: var(--surface);
-  border-color: var(--border);
-  color: var(--fg);
+  border-color: #404040 !important;
 }
 
 /* Compact GPU preset strip on Play tab */
@@ -1946,9 +2094,9 @@ input:hover:not(:disabled) {
   gap: 8px;
   padding: 12px 14px;
   margin-bottom: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg);
+  border: 1px solid #1f1f1f;
+  border-radius: 8px;
+  background: #080808;
 }
 
 .kolba-presets-head {
@@ -1961,13 +2109,13 @@ input:hover:not(:disabled) {
 .kolba-presets-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--fg);
+  color: #ededed;
   letter-spacing: -0.01em;
 }
 
 .kolba-presets-sub {
   font-size: 11.5px;
-  color: var(--fg-muted);
+  color: #777777;
 }
 
 .kolba-presets-grid {
@@ -1982,29 +2130,31 @@ input:hover:not(:disabled) {
   gap: 6px;
   height: 28px;
   padding: 0 10px;
+  font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
-  color: var(--fg);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r);
+  color: #ededed;
+  background: #111111;
+  border: 1px solid #242424;
+  border-radius: 6px;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
 }
 
 .kolba-preset-btn:hover {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
+  background: #1c1c1c;
+  border-color: #3d3d3d;
+  color: #ffffff;
 }
 
 .kolba-preset-btn.is-active {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border-color: var(--accent);
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
 }
 
 .kolba-preset-tag {
   font-size: 10.5px;
-  font-weight: 500;
-  opacity: 0.7;
+  font-weight: 400;
+  opacity: 0.65;
 }

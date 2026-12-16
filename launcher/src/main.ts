@@ -4980,7 +4980,7 @@ function mountShell(): void {
             <img class="wordmark-logo" src="${kolbaLogoUrl}" alt="Kolba" data-tauri-drag-region />
             <div class="wordmark-text" data-tauri-drag-region>
               <span class="wordmark-name" data-tauri-drag-region>Kolba</span>
-              <span class="wordmark-by" data-tauri-drag-region>v0.1.0 · larp fork</span>
+              <span class="wordmark-by" data-tauri-drag-region>0.1.0</span>
             </div>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
@@ -5005,8 +5005,8 @@ function mountShell(): void {
                 <span class="rail-link-text"><strong>GitHub</strong><small>huesss/Kolba</small></span>
               </button>
             </div>
-            <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="${tx('Check for updates (GitHub, mirror git.gtahub.st)')}">
-              <span class="rail-update-ver">v0.2.0</span>
+            <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="Check Kolba updates on GitHub">
+              <span class="rail-update-ver">v0.1.0</span>
               <span class="rail-update-label">${tx('Check updates')}</span>
             </button>
           </div>
