@@ -18,7 +18,7 @@
 
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[3];
+    uint4 ud[6]; // ud[5].x = host USER_ZERO (#2811 NVIDIA dynamic cbuffer row guard)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -62,8 +62,8 @@ static const float2 TILE_CORNERS[6] = {
 
 VSOutput main(uint vid : SV_VertexID, uint instId : SV_InstanceID)
 {
-    // NVIDIA #2811 USER_ZERO: dword 10 (ud[2].z, Other(266)) is 0 at runtime.
-    const uint tabB = ud[2u + ud[2].z].y;
+    const uint uz   = ud[5].x;
+    const uint tabB = ud[2u + uz].y;
 
     // Tile coordinate list: Buffer<float4> at table B + 0x20 (dword 8, slot_view (1,1)).
     Buffer<float4> tileList = ResourceDescriptorHeap[min(table_word(tabB, 32u), NULL_VIEW_SLOT)];

@@ -30,9 +30,6 @@
 //! [`LIKE_DRAWS`]), as the title's load moves with the camera. Deferring is
 //! kept only if it wins by [`MARGIN`] in most pairs; a tie keeps the title's
 //! threads, which costs less processor time.
-//!
-//! `LARP_THIN_THREADS=auto` uses the same paired windows to compare worker
-//! counts while deferral is stable. A tie keeps the current count.
 
 use std::time::{Duration, Instant};
 
@@ -75,16 +72,17 @@ pub(super) struct Window {
     draws: f64,
     /// The longest frame, ms.
     worst: f64,
+    last_ms: Option<f64>,
 }
 
 impl Window {
-    fn add(&mut self, ms: f64, step: Option<f64>, draws: f64) {
+    fn add(&mut self, ms: f64, draws: f64) {
         self.frames += 1;
         self.ms += ms;
         self.worst = self.worst.max(ms);
         self.draws += draws;
-        if let Some(step) = step {
-            self.steps += step;
+        if let Some(last) = self.last_ms.replace(ms) {
+            self.steps += (ms - last).abs();
             self.steps_n += 1;
         }
     }
@@ -118,6 +116,12 @@ pub(super) struct Verdict {
     pub(super) ratio: f64,
 }
 
+impl Verdict {
+    pub(super) fn pause(self) -> Duration {
+        if self.pairs * 2 < PAIRS { RETRY } else { HOLD }
+    }
+}
+
 /// Decides from pairs of (deferring, not) windows.
 pub(super) fn verdict(pairs: &[(Window, Window)]) -> Verdict {
     let mut ratios: Vec<f64> = pairs
@@ -140,7 +144,8 @@ pub(super) fn verdict(pairs: &[(Window, Window)]) -> Verdict {
 
 #[derive(Debug)]
 enum Phase {
-    /// The first window waits for its partner before scoring.
+    /// Trying: the window under way, deferring or not, and the windows so
+    /// far (deferring's waits for its pair).
     Trying { since: Instant, defer: bool, window: Window, waiting: Option<Window>, pairs: Vec<(Window, Window)> },
     /// Keeping a way until `until`.
     Keeping { until: Instant },
@@ -151,10 +156,8 @@ enum Phase {
 #[derive(Debug)]
 pub(super) struct Adapt {
     defer: bool,
-    alternate_order: bool,
     phase: Phase,
     last: Option<Instant>,
-    last_ms: Option<f64>,
     drawn: Option<u64>,
 }
 
@@ -163,10 +166,8 @@ impl Adapt {
     pub(super) fn new(now: Instant) -> Self {
         Adapt {
             defer: true,
-            alternate_order: false,
             phase: Phase::Trying { since: now, defer: true, window: Window::default(), waiting: None, pairs: Vec::new() },
             last: None,
-            last_ms: None,
             drawn: None,
         }
     }
@@ -176,22 +177,11 @@ impl Adapt {
         self.defer
     }
 
-    pub(super) fn steady_deferral(&self) -> bool {
-        self.defer && matches!(self.phase, Phase::Keeping { .. })
-    }
-
     /// A frame presented at `now`, with `drawn` draws counted so far. A
     /// verdict when a trial ends.
     pub(super) fn frame(&mut self, now: Instant, drawn: u64) -> Option<Verdict> {
-        let ms = self.last.map(|l| now.saturating_duration_since(l).as_secs_f64() * 1000.0);
-        let draws = self.drawn.map(|d| drawn.saturating_sub(d) as f64);
-        let step = match (ms, self.last_ms) {
-            (Some(a), Some(b)) => Some((a - b).abs()),
-            _ => None,
-        };
-        self.last = Some(now);
-        self.last_ms = ms;
-        self.drawn = Some(drawn);
+        let last = self.last.replace(now);
+        let draws = self.drawn.replace(drawn).map(|d| drawn.saturating_sub(d) as f64);
         match &mut self.phase {
             Phase::Keeping { until } => {
                 if now >= *until {
@@ -208,24 +198,23 @@ impl Adapt {
             }
             Phase::Trying { since, defer, window, waiting, pairs } => {
                 let into = now.saturating_duration_since(*since);
-                if let (Some(ms), Some(draws)) = (ms, draws)
-                    && into >= SETTLE
+                if let (Some(last), Some(draws)) = (last, draws)
+                    && last.saturating_duration_since(*since) >= SETTLE
+                    && last <= now && into <= WINDOW
                 {
-                    window.add(ms, step, draws);
+                    // Score only intervals that started after settling.
+                    window.add(now.saturating_duration_since(last).as_secs_f64() * 1000.0, draws);
                 }
                 if into < WINDOW {
                     return None;
                 }
                 let done = std::mem::take(window);
-                if let Some(first) = waiting.take() {
-                    pairs.push(if *defer { (done, first) } else { (first, done) });
-                    if !self.alternate_order {
-                        *defer = !*defer;
-                    }
-                } else {
+                if *defer {
                     *waiting = Some(done);
-                    *defer = !*defer;
+                } else if let Some(on) = waiting.take() {
+                    pairs.push((on, done));
                 }
+                *defer = !*defer;
                 *since = now;
                 self.defer = *defer;
                 if pairs.len() < PAIRS {
@@ -233,203 +222,16 @@ impl Adapt {
                 }
                 let v = verdict(pairs);
                 self.defer = v.defer;
-                let next = if v.pairs * 2 < PAIRS { RETRY } else { HOLD };
-                self.phase = Phase::Keeping { until: now + next };
+                self.phase = Phase::Keeping { until: now + v.pause() };
                 Some(v)
             }
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Pool {
-    pub(super) size: usize,
-    pub(super) auto: bool,
-    pub(super) fast: bool,
-}
-
-impl Pool {
-    pub(super) fn new(
-        threads: Option<&str>,
-        cores: Option<&str>,
-        cpus: usize,
-        frame_cpus: usize,
-    ) -> Self {
-        let threads = threads.map(str::trim).unwrap_or_default();
-        let auto = threads.eq_ignore_ascii_case("auto");
-        let fast = match cores.map(str::trim) {
-            None => auto,
-            Some(value) => matches!(value.to_ascii_lowercase().as_str(), "1" | "fast" | "pcores"),
-        };
-        let cpus = if auto && fast { frame_cpus } else { cpus };
-        let size = if auto && cpus >= 4 {
-            cpus.min(8) & !1
-        } else {
-            threads
-                .parse::<usize>()
-                .ok()
-                .filter(|&n| n > 0)
-                .unwrap_or_else(|| (cpus / 2).clamp(2, 8))
-        };
-        Self { size, auto, fast }
-    }
-}
-
-/// Compare each alternative with the best count so far.
-pub(super) struct Workers {
-    best: usize,
-    limit: usize,
-    remaining: Vec<usize>,
-    trial: Option<(usize, Adapt)>,
-    until: Option<Instant>,
-}
-
-impl Workers {
-    pub(super) fn new(limit: usize) -> Self {
-        Self {
-            best: limit,
-            limit,
-            remaining: Vec::new(),
-            trial: None,
-            until: None,
-        }
-    }
-
-    pub(super) fn frame(&mut self, now: Instant, drawn: u64, steady: bool) -> usize {
-        if !steady {
-            self.trial = None;
-            self.remaining.clear();
-            return self.best;
-        }
-        if self.until.is_some_and(|until| now < until) {
-            return self.best;
-        }
-        if self.trial.is_none() {
-            if self.remaining.is_empty() {
-                self.remaining.extend(
-                    [8, 6, 4]
-                        .into_iter()
-                        .filter(|&n| n <= self.limit && n != self.best),
-                );
-            }
-            let Some(count) = self.remaining.pop() else {
-                return self.best;
-            };
-            // Reverse every other pair so a rising draw count favors neither pool.
-            self.trial = Some((
-                count,
-                Adapt {
-                    alternate_order: true,
-                    ..Adapt::new(now)
-                },
-            ));
-        }
-        let (count, trial) = self.trial.as_mut().unwrap();
-        if let Some(v) = trial.frame(now, drawn) {
-            if v.defer {
-                self.best = *count;
-            }
-            self.trial = None;
-            if v.pairs * 2 < PAIRS {
-                self.remaining.clear();
-                self.until = Some(now + RETRY);
-            } else if self.remaining.is_empty() {
-                self.until = Some(now + HOLD);
-            }
-            return self.best;
-        }
-        if trial.defer() { *count } else { self.best }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn automatic_workers_respect_placement_and_manual_counts() {
-        let default = Pool::new(None, None, 12, 6);
-        assert_eq!(default.size, 6);
-        assert!(!default.auto && !default.fast);
-        let fixed = Pool::new(Some(" 7 "), Some("fast"), 12, 6);
-        assert_eq!(fixed.size, 7);
-        assert!(!fixed.auto && fixed.fast);
-        let auto = Pool::new(Some(" AUTO "), None, 20, 7);
-        assert_eq!(auto.size, 6);
-        assert!(auto.auto && auto.fast);
-        let all = Pool::new(Some("auto"), Some("all"), 20, 6);
-        assert_eq!(all.size, 8);
-        assert!(all.auto && !all.fast);
-        assert_eq!(Pool::new(Some("auto"), None, 12, 5).size, 4);
-        assert_eq!(Pool::new(Some("auto"), None, 12, 2).size, 2);
-    }
-
-    #[test]
-    fn worker_trials_reverse_the_order_of_successive_pairs() {
-        let mut workers = Workers::new(8);
-        let mut now = Instant::now();
-        for expected in [4, 8, 8, 4, 4, 8] {
-            assert_eq!(workers.frame(now, 0, true), expected);
-            now += WINDOW;
-        }
-    }
-
-    #[test]
-    fn measured_intervals_select_each_count_and_hold_it() {
-        for best in [4, 6, 8] {
-            let mut workers = Workers::new(8);
-            let start = Instant::now();
-            let mut now = start;
-            let mut drawn = 0;
-            let mut active = workers.frame(now, drawn, true);
-            let mut seen = [false; 3];
-            while now < start + Duration::from_secs(26) {
-                assert!(matches!(active, 4 | 6 | 8));
-                seen[(active - 4) / 2] = true;
-                now += Duration::from_millis(if active == best { 20 } else { 25 });
-                drawn += 6_000;
-                active = workers.frame(now, drawn, true);
-            }
-            assert_eq!(seen, [true; 3]);
-            assert_eq!(active, best);
-            assert_eq!(workers.frame(start + HOLD, drawn, true), best);
-            assert_ne!(workers.frame(now + HOLD, drawn, true), best);
-        }
-    }
-
-    #[test]
-    fn small_improvements_do_not_change_the_count() {
-        let mut workers = Workers::new(6);
-        let mut now = Instant::now();
-        let mut active = workers.frame(now, 0, true);
-        for frame in 1..=700 {
-            assert!(matches!(active, 4 | 6));
-            now += Duration::from_micros(if active == 4 { 19_600 } else { 20_000 });
-            active = workers.frame(now, frame * 6_000, true);
-        }
-        assert_eq!(active, 6);
-    }
-
-    #[test]
-    fn deferral_trials_cancel_worker_comparisons_and_menus_retry() {
-        let mut workers = Workers::new(8);
-        let mut now = Instant::now();
-        let mut deferral = Adapt::new(now);
-        assert_eq!(workers.frame(now, 0, true), 4);
-        assert_eq!(workers.frame(now, 0, deferral.steady_deferral()), 8);
-        let mut drawn = 0;
-        run(&mut deferral, &mut now, &mut drawn, 14.0, |defer, _| {
-            (if defer { 20.0 } else { 25.0 }, 6_000)
-        });
-        assert_eq!(workers.frame(now, drawn, deferral.steady_deferral()), 4);
-        for _ in 0..600 {
-            now += Duration::from_millis(20);
-            drawn += 10;
-            workers.frame(now, drawn, true);
-        }
-        assert_eq!(workers.frame(now, drawn, true), 8);
-        assert_eq!(workers.frame(now + RETRY, drawn, true), 4);
-    }
 
     /// Frames of `ms` each (alternating `ms + jitter` and `ms - jitter`) with
     /// `draws` draws, deferring or not, for `secs` seconds from `at`.
@@ -445,6 +247,32 @@ mod tests {
             out.extend(a.frame(*at, *drawn));
         }
         out
+    }
+
+    #[test]
+    fn settling_frames_and_cross_boundary_changes_are_excluded() {
+        let start = Instant::now();
+        let mut a = Adapt::new(start);
+        for (i, ms) in [0, 150, 260, 280, 300].into_iter().enumerate() {
+            a.frame(start + Duration::from_millis(ms), 6000 * i as u64);
+        }
+        let Phase::Trying { window, .. } = &a.phase else { panic!("trial ended"); };
+        assert_eq!(window.frames, 2);
+        assert_eq!(window.worst, 20.0);
+        assert_eq!(window.steps_n, 1);
+        assert_eq!(window.steps, 0.0);
+    }
+
+    #[test]
+    fn switch_starts_a_fresh_sequence_of_settled_intervals() {
+        let start = Instant::now();
+        let mut a = Adapt::new(start);
+        for (i, ms) in [200, 240, 980, 1010, 1209, 1240, 1260].into_iter().enumerate() {
+            a.frame(start + Duration::from_millis(ms), 6000 * i as u64);
+        }
+        let Phase::Trying { window, waiting: Some(previous), .. } = &a.phase else { panic!("no switch") };
+        assert_eq!(previous.frames, 2); // The interval ending at 1010 ms ran past WINDOW.
+        assert_eq!((window.frames, window.ms, window.draws, window.steps_n), (1, 20.0, 6000.0, 0));
     }
 
     #[test]
@@ -518,17 +346,19 @@ mod tests {
         let mut a = Adapt::new(at);
         let menus = run(&mut a, &mut at, &mut drawn, 14.0, |defer, _| (if defer { 10.0 } else { 16.0 }, 120));
         assert_eq!(menus[0].pairs, 0, "{menus:?}");
+        assert_eq!(menus[0].pause(), Duration::from_secs(5));
         // In the world, well inside HOLD: a real trial has decided already.
         let world = run(&mut a, &mut at, &mut drawn, 20.0, |defer, _| (if defer { 25.0 } else { 33.0 }, 6000));
         assert_eq!(world.len(), 1, "{world:?}");
+        assert_eq!(world[0].pause(), Duration::from_secs(60));
         assert!(world[0].defer && world[0].pairs == PAIRS, "{world:?}");
         assert!(a.defer());
     }
 
     #[test]
     fn windows_of_unlike_load_are_not_compared() {
-        let on = Window { frames: 40, ms: 40.0 * 25.0, steps: 0.0, steps_n: 39, draws: 40.0 * 4000.0, worst: 25.0 };
-        let off = Window { frames: 30, ms: 30.0 * 33.0, steps: 0.0, steps_n: 29, draws: 30.0 * 9000.0, worst: 33.0 };
+        let on = Window { frames: 40, ms: 40.0 * 25.0, steps: 0.0, steps_n: 39, draws: 40.0 * 4000.0, worst: 25.0, ..Window::default() };
+        let off = Window { frames: 30, ms: 30.0 * 33.0, steps: 0.0, steps_n: 29, draws: 30.0 * 9000.0, worst: 33.0, ..Window::default() };
         let v = verdict(&[(on, off); PAIRS]);
         assert_eq!(v.pairs, 0);
         assert!(!v.defer);

@@ -128,27 +128,14 @@ enum Verdict {
     Point,
 }
 
-/// Optional minimum anisotropic filtering floor (`LARP_ANISOTROPY=16`, off by default).
-fn min_anisotropy() -> u32 {
-    static ANISO: OnceLock<u32> = OnceLock::new();
-    *ANISO.get_or_init(|| {
-        let v = std::env::var("LARP_ANISOTROPY")
-            .ok()
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .map_or(0, |n| if n <= 1 { 0 } else { n.min(16) });
-        if v > 1 {
-            tracing::info!("LARP_ANISOTROPY: promoting linear/anisotropic material samplers to {}x AF", v);
-        }
-        v
-    })
-}
-
-/// `desc` with `offset` added to its bias (and optional `LARP_ANISOTROPY` floor),
-/// or as it was when it is one of the kinds kept.
+/// `desc` with `offset` added to its bias, or as it was when it is one of the
+/// kinds kept.
 fn apply(mut desc: D3D12_SAMPLER_DESC, offset: f32) -> (D3D12_SAMPLER_DESC, Verdict) {
     let filter = desc.Filter.0;
     let reduction = (filter >> 7) & 3;
-    let verdict = if reduction == 1 || desc.ComparisonFunc != D3D12_COMPARISON_FUNC_NEVER {
+    // D3D12 selects comparison sampling through Filter. Ordinary filters can carry
+    // an unused ComparisonFunc, including ALWAYS from CreateSamplerX.
+    let verdict = if reduction == 1 {
         Verdict::Comparison
     } else if reduction != 0 {
         Verdict::Reduction
@@ -156,23 +143,17 @@ fn apply(mut desc: D3D12_SAMPLER_DESC, offset: f32) -> (D3D12_SAMPLER_DESC, Verd
         Verdict::FlatLod
     } else if filter & 0x40 == 0 && filter & 0x14 == 0 {
         Verdict::Point
+    } else if offset == 0.0 {
+        Verdict::Same
     } else {
-        let aniso = min_anisotropy();
-        let mut changed = false;
-        if aniso > 1 && (desc.Filter != D3D12_FILTER_ANISOTROPIC || desc.MaxAnisotropy < aniso) {
-            desc.Filter = D3D12_FILTER_ANISOTROPIC;
-            desc.MaxAnisotropy = desc.MaxAnisotropy.max(aniso);
-            changed = true;
+        let bias = if desc.MipLODBias.is_nan() { 0.0 } else { desc.MipLODBias };
+        let new = (bias + offset).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+        if new == desc.MipLODBias {
+            Verdict::Same
+        } else {
+            desc.MipLODBias = new;
+            Verdict::Changed
         }
-        if offset != 0.0 {
-            let bias = if desc.MipLODBias.is_nan() { 0.0 } else { desc.MipLODBias };
-            let new = (bias + offset).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
-            if new != desc.MipLODBias {
-                desc.MipLODBias = new;
-                changed = true;
-            }
-        }
-        if changed { Verdict::Changed } else { Verdict::Same }
     };
     (desc, verdict)
 }
@@ -235,7 +216,7 @@ pub(crate) fn adjust_console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
 /// default): `desc` as it came, at the cost of one `OnceLock` read.
 pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
     let mode = mode();
-    if mode == Mode::Off && min_anisotropy() <= 1 {
+    if mode == Mode::Off {
         return desc;
     }
     let ratio = render_ratio();
@@ -328,6 +309,48 @@ mod tests {
         // A bias already at the end the offset pushes towards stays.
         let at_min = desc(|w| w[11] = (-16.0f32).to_bits());
         assert_eq!(apply(at_min, -1.0).1, Verdict::Same);
+    }
+
+    #[test]
+    fn normal_filters_ignore_unused_comparison_functions() {
+        // CreateSamplerX maps ALWAYS to an ordinary filter. CreateSampler
+        // can also carry an unused comparison function on a plain filter.
+        for (min, mag) in [(1, 1), (3, 3)] {
+            let plain = desc(|w| (w[1], w[2], w[16]) = (mag, min, 8));
+            assert_eq!(plain.ComparisonFunc, D3D12_COMPARISON_FUNC_ALWAYS);
+            for func in 1..=8 {
+                let mut input = plain;
+                input.ComparisonFunc = D3D12_COMPARISON_FUNC(func);
+                for bias in [-0.5, 0.5] {
+                    let (out, verdict) = apply(input, bias);
+                    assert_eq!(verdict, Verdict::Changed);
+                    assert_eq!(
+                        out,
+                        D3D12_SAMPLER_DESC {
+                            MipLODBias: bias,
+                            ..input
+                        }
+                    );
+                }
+                assert_eq!(apply(input, 0.0).0, input);
+            }
+        }
+    }
+
+    #[test]
+    fn comparison_and_reduction_filters_always_keep_their_bias() {
+        for mode in 0..=2 {
+            let mut input = desc(|w| (w[5], w[11], w[16]) = (mode, 0.25f32.to_bits(), 4));
+            let expected = if mode == 0 {
+                Verdict::Comparison
+            } else {
+                Verdict::Reduction
+            };
+            for func in 1..=8 {
+                input.ComparisonFunc = D3D12_COMPARISON_FUNC(func);
+                assert_eq!(apply(input, -1.0), (input, expected));
+            }
+        }
     }
 
     #[test]

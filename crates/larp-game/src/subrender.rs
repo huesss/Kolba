@@ -223,6 +223,10 @@ pub struct Subrender {
     pub index_at: usize,
     /// The index bytes of the threads that can be added, in order.
     pub added: &'static [u8],
+    /// `mov cl, [g_rdev_async_compute_enabled_q]` in the worker-creation loop:
+    /// replaced with a stub under `VODKA_ASYNC_6W=1` so worker index 5 gets
+    /// `cl = 0` (no async context) while workers 0..5 keep the global flag.
+    pub worker_async_flag: Site,
 }
 
 use crate::mips::CallSite;
@@ -245,6 +249,7 @@ pub(crate) const SUBRENDER: Subrender = Subrender {
         Site { rva: 0x4DE_B657, old: &[0x48, 0x83, 0xF8, 0x04] },
     ],
     async_compute: Site { rva: 0x19F_4F78, old: &[0xC6, 0x05, 0xDA, 0xE9, 0xF4, 0x08, 0x01] },
+    worker_async_flag: Site { rva: 0x43C_390A, old: &[0x8A, 0x0D, 0x49, 0x00, 0x58, 0x06] },
     context_slots: Site { rva: 0x247_0CE4, old: &[0xC6, 0x05, 0x91, 0xCE, 0x16, 0x05, 0x1F] },
     track_slots: [
         Site { rva: 0x4DB_D74D, old: &[0x4D, 0x8B, 0x64, 0xFD, 0x00] },

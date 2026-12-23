@@ -28,7 +28,7 @@
 
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[4];
+    uint4 ud[6]; // ud[5].x = host USER_ZERO (#2811 NVIDIA dynamic cbuffer row guard)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -66,13 +66,11 @@ static const float2 TILE_CORNERS[6] = {
 
 float4 main(uint vid : SV_VertexID) : SV_Position
 {
-    // NVIDIA #2811 USER_ZERO: ud[3].w (dword 15, Other(266)) is 0 at runtime,
-    // forcing a dynamic cbuffer row load so NVIDIA drivers never return stale root constants.
-    const uint4 u2      = ud[2u + ud[3].w];
-    const uint tabA     = u2.x;
-    const uint tabB     = u2.y;
-    const uint matClass = u2.z;
-    const uint mode     = u2.w;
+    const uint uz       = ud[5].x;
+    const uint tabA     = ud[2u + uz].x;
+    const uint tabB     = ud[2u + uz].y;
+    const uint matClass = ud[2u + uz].z;
+    const uint mode     = ud[2u + uz].w;
 
     // Constant buffer b5 at table A + 0x1640 (dword 1424).
     uint cb5Base;

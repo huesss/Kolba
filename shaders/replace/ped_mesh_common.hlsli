@@ -24,7 +24,7 @@
 
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[5];
+    uint4 ud[6]; // ud[5].x = host USER_ZERO (#2811 NVIDIA dynamic cbuffer row guard)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -238,13 +238,10 @@ void main(
     out vertices VertexOut verts[128],
     out indices uint3 tris[128])
 {
-    // NVIDIA #2811 USER_ZERO: dword 17 (ud[4].y, Other(266)) is 0 at runtime.
-    const uint uz           = ud[4].y;
-    const uint4 u2          = ud[2u + uz];
-    const uint4 u3          = ud[3u + uz];
-    const uint tab0         = u2.x;
-    const uint tab1         = u2.y;
-    const uint meshletParam = u3.y;
+    const uint uz           = ud[5].x;
+    const uint tab0         = ud[2u + uz].x;
+    const uint tab1         = ud[2u + uz].y;
+    const uint meshletParam = ud[3u + uz].y;
     const uint gid          = groupId.x;
 
     uint meshletBase;

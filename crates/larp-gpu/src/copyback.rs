@@ -228,12 +228,7 @@ pub(crate) fn behind<'a>(
     // The textures read through a buffer that the runs' lists wrote.
     let kept = buffers::written(runs);
     // The readback objects the runs' lists wrote, and the check's compares.
-    let mut buffer_copies = readbacks::copies(host, runs, number);
-    // Defer graphics-queue readbacks to a single batched copy in Host::present
-    // instead of opening a tail list + UAV barrier mid-frame 9x/frame.
-    if !last.compute && !buffer_copies.is_empty() && readbacks::batch_readbacks() {
-        readbacks::defer_gfx(std::mem::take(&mut buffer_copies));
-    }
+    let buffer_copies = readbacks::copies(host, runs, number);
     if kept.is_empty() && buffer_copies.is_empty() {
         return;
     }

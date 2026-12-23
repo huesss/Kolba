@@ -206,7 +206,7 @@ impl Scripted {
             std::mem::take(&mut self.pending).into_iter().partition(due);
         self.pending = left;
         for step in due {
-            tracing::info!(
+            tracing::debug!(
                 "input script: frame {frame}, {:.1} s: {}",
                 elapsed.as_secs_f64(),
                 step.what
@@ -243,15 +243,16 @@ impl Scripted {
 }
 
 impl Source for Scripted {
-    fn pad(&mut self, slot: usize) -> Option<PadState> {
+    fn pad(&mut self, slot: usize) -> Option<(PadState, u32)> {
         self.host.pad(slot)
     }
     fn pad_is_playstation(&self, slot: usize) -> bool {
         self.host.pad_is_playstation(slot)
     }
-    fn apply_script(&mut self, slot_zero: &mut Option<PadState>) {
+    fn apply_script(&mut self, slot_zero: &mut Option<PadState>) -> bool {
         self.advance();
         *slot_zero = Some(self.over(slot_zero.unwrap_or_default()));
+        self.buttons & B != 0
     }
     fn keys(&mut self) -> Vec<super::KeyState> {
         self.host.keys()

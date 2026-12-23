@@ -21,7 +21,7 @@
 
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[3];
+    uint4 ud[6]; // ud[5].x = host USER_ZERO (#2811 NVIDIA dynamic cbuffer row guard)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -75,10 +75,9 @@ struct PSInput
 
 float4 main(PSInput input) : SV_Target0
 {
-    // NVIDIA #2811 USER_ZERO: dword 10 (ud[2].z, Other(266)) is 0 at runtime.
-    const uint4 u2  = ud[2u + ud[2].z];
-    const uint tabA = u2.x;
-    const uint tabB = u2.y;
+    const uint uz   = ud[5].x;
+    const uint tabA = ud[2u + uz].x;
+    const uint tabB = ud[2u + uz].y;
     const float2 uv = input.uv;
 
     // Sample pre-pass CoC texture (table B + 0x60, s0 linear clamp).

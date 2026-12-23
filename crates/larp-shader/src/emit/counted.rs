@@ -29,6 +29,10 @@ use crate::ir::{Exit, Inst, Program, Reg, Value};
 /// not told from one that does not end, and keeps the limit.
 const FOLLOWED: u32 = 1 << 20;
 
+/// Maximum provable upper bound for `VODKA_SMART_LOOP_BOUNDS=1` masked/clamped
+/// scalar loops (matches the compute-stage safety ceiling of 4,096).
+const SMART_MAX_BOUND: u32 = 4096;
+
 #[derive(Clone, Copy)]
 enum Rel {
     Eq,
@@ -199,6 +203,22 @@ impl<'a> Counted<'a> {
         // The back edge is taken while the compare gives this.
         let stays = on == (taken == header);
         let scc = branch.reads.iter().find(|r| r.0 == Reg::Scc)?.1;
+        if let Some(n) = self.literal_passes(header, at, stays, scc) {
+            return Some(n);
+        }
+        if super::smart_loop_bounds() {
+            if let Some(n) = self.bit_clearing_passes(header, at, stays, scc) {
+                return Some(n);
+            }
+            if let Some(n) = self.bounded_scalar_passes(header, at, stays, scc) {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    fn literal_passes(&self, header: usize, at: usize, stays: bool, scc: Value) -> Option<u32> {
+        let h = &self.p.blocks[header];
         let (rel, signed, k, tested) = compare(self.inst(scc)?)?;
         // The join the test reads, and what the back edge gives it.
         let (join, ahead) = self.plus(tested);
@@ -228,6 +248,246 @@ impl<'a> Counted<'a> {
                 return Some(n);
             }
             c = c.wrapping_add(step);
+        }
+        None
+    }
+
+    fn bit_clearing_passes(&self, header: usize, at: usize, stays: bool, scc: Value) -> Option<u32> {
+        let h = &self.p.blocks[header];
+        let scc_inst = self.inst(scc)?;
+        let tested = if let Some((rel, _, 0, v)) = compare(scc_inst) {
+            let nonzero_stays = matches!((rel, stays), (Rel::Ne, true) | (Rel::Eq, false));
+            if !nonzero_stays {
+                return None;
+            }
+            self.source(v)
+        } else if stays
+            && matches!(
+                scc_inst.name(),
+                "s_and_b32" | "s_xor_b32" | "s_lshr_b32" | "s_andn2_b32"
+            )
+        {
+            let dst = scc_inst
+                .writes
+                .iter()
+                .find_map(|&(r, v)| matches!(r, Reg::S(_)).then_some(v))?;
+            self.source(dst)
+        } else {
+            return None;
+        };
+
+        for join in &h.phis {
+            if join.args.len() != h.preds.len() {
+                continue;
+            }
+            let back_arg = self.source(join.args[at]);
+            if tested != join.value && tested != back_arg {
+                continue;
+            }
+            if let Some(max_iters) = self.bit_clearing_step(back_arg, join.value) {
+                return Some(max_iters);
+            }
+        }
+        None
+    }
+
+    fn bit_clearing_step(&self, next: Value, join: Value) -> Option<u32> {
+        let inst = self.inst(self.source(next))?;
+        let Fields::Sop { src, .. } = &inst.fields else { return None };
+        match inst.name() {
+            "s_and_b32" => {
+                let [(Reg::S(_), a), (Reg::S(_), b)] = inst.reads.as_slice() else {
+                    return None;
+                };
+                let (a, b) = (self.source(*a), self.source(*b));
+                let is_m_minus_1 = |x: Value| {
+                    let (base, step) = self.plus(x);
+                    base == join && step == u32::MAX
+                };
+                if (a == join && is_m_minus_1(b)) || (b == join && is_m_minus_1(a)) {
+                    return Some(32);
+                }
+                None
+            }
+            "s_lshr_b32" => {
+                let [Operand::Scalar { dwords: 1, .. }, k_op] = src.as_slice() else {
+                    return None;
+                };
+                let [(Reg::S(_), a)] = inst.reads.as_slice() else {
+                    return None;
+                };
+                let k = immediate(*k_op)?;
+                if self.source(*a) == join && (1..32).contains(&k) {
+                    return Some(32u32.div_ceil(k));
+                }
+                None
+            }
+            "s_xor_b32" | "s_andn2_b32" => {
+                let [(Reg::S(_), a), (Reg::S(_), b)] = inst.reads.as_slice() else {
+                    return None;
+                };
+                let (a, b) = (self.source(*a), self.source(*b));
+                if a == join && self.is_one_shl_ff1(b, join) {
+                    return Some(32);
+                }
+                if inst.name() == "s_xor_b32" && b == join && self.is_one_shl_ff1(a, join) {
+                    return Some(32);
+                }
+                None
+            }
+            "s_bitset0_b32" => {
+                let [(Reg::S(_), bit), (Reg::S(_), target)] = inst.reads.as_slice() else {
+                    return None;
+                };
+                if self.source(*target) == join && self.is_ff1(*bit, join) {
+                    return Some(32);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn is_ff1(&self, v: Value, join: Value) -> bool {
+        let Some(inst) = self.inst(self.source(v)) else {
+            return false;
+        };
+        if inst.name() != "s_ff1_i32_b32" {
+            return false;
+        }
+        matches!(inst.reads.as_slice(), [(Reg::S(_), x)] if self.source(*x) == join)
+    }
+
+    fn is_one_shl_ff1(&self, v: Value, join: Value) -> bool {
+        let Some(inst) = self.inst(self.source(v)) else {
+            return false;
+        };
+        if inst.name() != "s_lshl_b32" {
+            return false;
+        }
+        let Fields::Sop { src, .. } = &inst.fields else {
+            return false;
+        };
+        let [one_op, Operand::Scalar { dwords: 1, .. }] = src.as_slice() else {
+            return false;
+        };
+        if immediate(*one_op) != Some(1) {
+            return false;
+        }
+        matches!(inst.reads.as_slice(), [(Reg::S(_), shift)] if self.is_ff1(*shift, join))
+    }
+
+    fn unsigned_max(&self, v: Value) -> Option<u32> {
+        let inst = self.inst(self.source(v))?;
+        let Fields::Sop { src, imm, .. } = &inst.fields else {
+            return None;
+        };
+        match (inst.name(), src.as_slice(), imm) {
+            ("s_mov_b32", [k], _) => immediate(*k).filter(|&k| k <= SMART_MAX_BOUND),
+            ("s_movk_i32", [], Some(k)) => {
+                let k = *k as i16 as i32 as u32;
+                (k <= SMART_MAX_BOUND).then_some(k)
+            }
+            ("s_and_b32" | "s_min_u32", [Operand::Scalar { dwords: 1, .. }, k], _)
+            | ("s_and_b32" | "s_min_u32", [k, Operand::Scalar { dwords: 1, .. }], _) => {
+                immediate(*k).filter(|&k| k <= SMART_MAX_BOUND)
+            }
+            ("s_lshr_b32", [Operand::Scalar { dwords: 1, .. }, k], _) => {
+                let shift = immediate(*k)?;
+                if (20..32).contains(&shift) {
+                    let max = u32::MAX >> shift;
+                    (max <= SMART_MAX_BOUND).then_some(max)
+                } else {
+                    None
+                }
+            }
+            ("s_bfe_u32", [Operand::Scalar { dwords: 1, .. }, k], _) => {
+                let bits = immediate(*k)?;
+                let width = (bits >> 16) & 0x7f;
+                if (1..=12).contains(&width) {
+                    let max = (1u32 << width) - 1;
+                    (max <= SMART_MAX_BOUND).then_some(max)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn bounded_scalar_passes(&self, header: usize, at: usize, stays: bool, scc: Value) -> Option<u32> {
+        let h = &self.p.blocks[header];
+        let scc_inst = self.inst(scc)?;
+        let rel = match scc_inst.name() {
+            "s_cmp_lt_u32" => Rel::Lt,
+            "s_cmp_le_u32" => Rel::Le,
+            "s_cmp_gt_u32" => Rel::Gt,
+            "s_cmp_ge_u32" => Rel::Ge,
+            _ => return None,
+        };
+        let [(Reg::S(_), lhs), (Reg::S(_), rhs)] = scc_inst.reads.as_slice() else {
+            return None;
+        };
+        let flip = |r: Rel| match r {
+            Rel::Lt => Rel::Gt,
+            Rel::Le => Rel::Ge,
+            Rel::Gt => Rel::Lt,
+            Rel::Ge => Rel::Le,
+            other => other,
+        };
+        for (rel, tested, bound) in [(rel, *lhs, *rhs), (flip(rel), *rhs, *lhs)] {
+            let upper_bounded = matches!(
+                (rel, stays),
+                (Rel::Lt, true) | (Rel::Le, true) | (Rel::Ge, false) | (Rel::Gt, false)
+            );
+            if !upper_bounded {
+                continue;
+            }
+            let Some(max_bound) = self.unsigned_max(bound) else {
+                continue;
+            };
+            let (join_val, ahead) = self.plus(tested);
+            let Some(join) = h.phis.iter().find(|f| f.value == join_val) else {
+                continue;
+            };
+            if join.args.len() != h.preds.len() {
+                continue;
+            }
+            let (mut start, mut step) = (None, 0u32);
+            let mut ok = true;
+            for (i, &arg) in join.args.iter().enumerate() {
+                if i == at {
+                    let (from, by) = self.plus(arg);
+                    if from != join.value || by == 0 || by > SMART_MAX_BOUND {
+                        ok = false;
+                        break;
+                    }
+                    step = by;
+                } else {
+                    let Some(c) = self.constant(arg) else {
+                        ok = false;
+                        break;
+                    };
+                    if start.is_some_and(|s| s != c) {
+                        ok = false;
+                        break;
+                    }
+                    start = Some(c);
+                }
+            }
+            if !ok || ahead > SMART_MAX_BOUND {
+                continue;
+            }
+            let Some(mut c) = start else { continue };
+            if c > SMART_MAX_BOUND {
+                continue;
+            }
+            for n in 1..=(SMART_MAX_BOUND + 1) {
+                if holds(rel, false, c.wrapping_add(ahead), max_bound) != stays {
+                    return Some(n);
+                }
+                c = c.wrapping_add(step);
+            }
         }
         None
     }

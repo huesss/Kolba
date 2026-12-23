@@ -1,5 +1,23 @@
 # Changelog
 
+## Kolba 0.4.1 (Experimental) - VODKA 0.9.0-rc.2 rebase, async texture uploads and triple buffering
+
+### Engine & Frame Pacing
+- Rebased engine (`apps/`, `crates/`, `shaders/`) onto **VODKA `0.9.0-rc.2`** with full `v0.4.1` tuning defaults.
+- **Async texture upload pipeline (`LARP_TEXTURE_ASYNC_UPLOAD=1`)**: cuts `SEND_MIP_HANDLES` cross-queue waits by 78.5% (`2.00 → 0.43/frame`) and total frame gaps from `12.82 → 8.85 ms` (`+0.59 FPS` unprofiled, `-2.3 ms` p50).
+- **True triple-buffered swap chain (`LARP_SWAP_BUFFERS=3`)**: fixed `host.rs` ignoring `LARP_SWAP_BUFFERS` (was hardcoded to `BUFFERS = 2` when Streamline was off).
+- **Deferred standalone `object_send` execution**: keeps layout bracketing pre-submission while deferring `ExecuteCommandLists` until after CPU submission prep (eliminates `2.0 ms/frame` GPU idle bubbles).
+- **Window mapping fix**: `VODKA_COPY_CAP_MB` no longer caps `WINDOW_MAPPED_MOST` (`4096 MiB` restored).
+- **Release queue diagnostics**: `queues::line` counters enabled dynamically when `LARP_CARD_TIMES=1`.
+- **Launcher & Presets**: updated to `0.4.1` with full verified tuning flags and added `presets/Kolba-RTX-4060-1440p-Native-DLAA.bat`.
+
+### Verified Native 2560×1440 DLAA Benchmark (RTX 4060 8 GB + Ryzen 5 7500F, RT ON, FG OFF, Preset E)
+- `measured_all`: **16.62 → 22.66 FPS** (p50 **56.7 → 42.3 ms**)
+- `static_city`: **14.49 → 19.17 FPS**
+- `city_drive`: **14.92 → 21.51 FPS**
+- `ocean_beach`: **19.03 → 26.33 FPS**
+- `bay_skyline`: **16.27 → 20.00 FPS**
+
 ## 0.7.0 - Camera controls, background saves and experimental Radeon support
 
 ### Camera and launcher

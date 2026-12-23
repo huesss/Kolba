@@ -26,7 +26,7 @@
 
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[5];
+    uint4 ud[6]; // ud[5].x = host USER_ZERO (#2811 NVIDIA dynamic cbuffer row guard)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -111,14 +111,11 @@ struct PSOutput
 
 PSOutput main(PSInput inp)
 {
-    // NVIDIA #2811 USER_ZERO: dword 17 (ud[4].y, Other(266)) is 0 at runtime.
-    const uint uz         = ud[4].y;
-    const uint4 u2        = ud[2u + uz];
-    const uint4 u3        = ud[3u + uz];
-    const uint tabA       = u2.x;
-    const uint tabB       = u2.y;
-    const uint tabC       = u2.z;
-    const uint matByteOff = u3.z;
+    const uint uz         = ud[5].x;
+    const uint tabA       = ud[2u + uz].x;
+    const uint tabB       = ud[2u + uz].y;
+    const uint tabC       = ud[2u + uz].z;
+    const uint matByteOff = ud[3u + uz].z;
 
     const float2 uv = inp.tc0.xy;
     const float faceSign = (inp.isFrontFace != 0u) ? 1.0f : -1.0f;

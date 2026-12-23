@@ -15,7 +15,7 @@
 
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[4];
+    uint4 ud[6]; // ud[5].x = host USER_ZERO (#2811 NVIDIA dynamic cbuffer row guard)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -56,13 +56,10 @@ struct PSIn
 
 uint2 main(PSIn inp) : SV_Target0
 {
-    // NVIDIA #2811 USER_ZERO: dword 15 (ud[3].w, Other(266)) is 0 at runtime.
-    const uint uz          = ud[3].w;
-    const uint4 u2         = ud[2u + uz];
-    const uint4 u3         = ud[3u + uz];
-    const uint tab0        = u2.x;
-    const uint flagBits    = u2.z;
-    const uint hairInstIdx = u3.y;
+    const uint uz          = ud[5].x;
+    const uint tab0        = ud[2u + uz].x;
+    const uint flagBits    = ud[2u + uz].z;
+    const uint hairInstIdx = ud[3u + uz].y;
 
     uint px = uint(inp.pos.x);
     uint py = uint(inp.pos.y);

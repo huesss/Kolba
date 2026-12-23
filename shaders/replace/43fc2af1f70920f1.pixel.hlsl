@@ -21,7 +21,7 @@
 
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[5];
+    uint4 ud[6]; // ud[5].x = host USER_ZERO (#2811 NVIDIA dynamic cbuffer row guard)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -87,14 +87,11 @@ struct PSOutput
 
 PSOutput main(PSInput input)
 {
-    // NVIDIA #2811 USER_ZERO: dword 17 (ud[4].y, Other(266)) is 0 at runtime.
-    const uint uz     = ud[4].y;
-    const uint4 u2    = ud[2u + uz];
-    const uint4 u3    = ud[3u + uz];
-    const uint tabA   = u2.x;
-    const uint tabB   = u2.y;
-    const uint tabC   = u2.z;
-    const uint matOff = u3.z;
+    const uint uz     = ud[5].x;
+    const uint tabA   = ud[2u + uz].x;
+    const uint tabB   = ud[2u + uz].y;
+    const uint tabC   = ud[2u + uz].z;
+    const uint matOff = ud[3u + uz].z;
 
     // 1. Temporal Interleaved Gradient Noise + LOD dither discard #1.
     uint frameBase;
@@ -201,11 +198,8 @@ PSOutput main(PSInput input)
     float3 worldN = normalize(lerp(mappedN, vtxN, blendFactor));
 
     // 8. Grazing-angle roughness boost + Toksvig normal-variance specular AA.
-#ifndef STDNC_CAM_CBV_TABLE_B_OFF
-#define STDNC_CAM_CBV_TABLE_B_OFF 288u
-#endif
     uint cbB288Base;
-    ByteAddressBuffer cbB288 = open_cbv(tabB, STDNC_CAM_CBV_TABLE_B_OFF, cbB288Base);
+    ByteAddressBuffer cbB288 = open_cbv(tabB, 288u, cbB288Base);
     float3 camOffset = asfloat(cbB288.Load3(min(cbB288Base + 192u, RAW_MAX_OFFSET)));
     float3 viewDir = normalize(input.tc6 + camOffset);
 

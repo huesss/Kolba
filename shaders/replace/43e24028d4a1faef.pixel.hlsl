@@ -22,7 +22,7 @@
 
 cbuffer UserData : register(b0, space0)
 {
-    uint4 ud[4];
+    uint4 ud[6]; // ud[5].x = host USER_ZERO (#2811 NVIDIA dynamic cbuffer row guard)
 };
 
 ByteAddressBuffer t_tables : register(t252, space1);
@@ -97,10 +97,11 @@ struct PSOutput
 
 PSOutput main(PSInput input)
 {
-    const uint tabA   = ud[2].x;
-    const uint tabB   = ud[2].y;
-    const uint tabC   = ud[2].z;
-    const uint matOff = ud[3].z;
+    const uint uz     = ud[5].x;
+    const uint tabA   = ud[2u + uz].x;
+    const uint tabB   = ud[2u + uz].y;
+    const uint tabC   = ud[2u + uz].z;
+    const uint matOff = ud[3u + uz].z;
 
     // 1. Vectorized load of all 5 material texture slots (matOff + 0, +4, +12, +16, +20).
     uint matBase;

@@ -9,9 +9,10 @@
 //! are final and that no list still to run depends on as they were (the
 //! fed graphics heap, buffer objects, taken buffers, the pieces' bytes)
 //! go to the copy queue (`crate::host::Host::copy_send`, `pieces_send`);
-//! every submission's
-//! queue goes behind its fence, and neither host queue waits for the other
-//! on their account. Everything else of the layer's own that goes to the
+//! every submission's queue goes behind its fence. Optional fed-heap
+//! scatter writes the same disjoint ranges on graphics without waiting
+//! for compute. Later compute submissions wait for its graphics mark.
+//! Everything else of the layer's own that goes to the
 //! card ahead of a submission's lists (the readback objects' bytes,
 //! textures, the sends to copies in the card's memory, the card copies
 //! between host copies) goes to [`GRAPHICS`],
@@ -49,7 +50,7 @@
 //!   layout changes the title's barriers state order nothing here: they
 //!   stand where they stand on the console (`crate::barriers`), and the
 //!   title orders them by its fences;
-//! - the layer's sends to the graphics queue: one goes behind every
+//! - potentially aliasing sends to the graphics queue go behind every
 //!   compute flight the card may still run (what their shaders read
 //!   through views picked from a heap is not tracked); compute lists go
 //!   behind every send before them (the graphics queue's fence is
@@ -183,30 +184,9 @@ pub(crate) const WHY_FETCH: usize = 5;
 /// The reasons counted.
 const WHYS: usize = 6;
 
-/// Always-available queue wait breakdown for `LARP_CARD_TIMES=1` (zero overhead when off).
-static CARD_WAITS: [[std::sync::atomic::AtomicU64; WHYS]; 2] =
-    [const { [const { std::sync::atomic::AtomicU64::new(0) }; WHYS] }; 2];
-static CARD_UNTOLD_SENDS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
-static CARD_UNTOLD_TEX: [[std::sync::atomic::AtomicU64; 2]; 2] =
-    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 2];
-
-pub(crate) fn report_card_waits(frames: f64) {
-    use std::sync::atomic::Ordering::Relaxed;
-    let g = CARD_WAITS[GRAPHICS].each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames);
-    let c = CARD_WAITS[COMPUTE].each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames);
-    let s = CARD_UNTOLD_SENDS.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames);
-    let tg = CARD_UNTOLD_TEX[GRAPHICS].each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames);
-    let tc = CARD_UNTOLD_TEX[COMPUTE].each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames);
-    tracing::info!(
-        "queue waits per frame (LARP_CARD_TIMES): gfx->cmp {:.2} (title {:.2}, shared {:.2}, send {:.2}, untold {:.2} \
-         [untold_tex {:.2}, bracketed {:.2}; sends: rb {:.2}, ev {:.2}, mips {:.2}, obj {:.2}, copies {:.2}, tiles {:.2}], \
-         setup {:.2}); cmp->gfx {:.2} (title {:.2}, send {:.2}, shared {:.2}, untold {:.2} [untold_tex {:.2}, bracketed {:.2}], \
-         setup {:.2}, fetch {:.2})",
-        g.iter().sum::<f64>(), g[WHY_TITLE], g[WHY_SHARED], g[WHY_SEND], g[WHY_UNTOLD],
-        tg[0], tg[1], s[SEND_READBACK], s[SEND_EVENT_TEXTURES], s[SEND_MIP_HANDLES], s[SEND_OBJECT_TEXTURES], s[SEND_COPIES], s[SEND_TILES],
-        g[WHY_SETUP],
-        c.iter().sum::<f64>(), c[WHY_TITLE], c[WHY_SEND], c[WHY_SHARED], c[WHY_UNTOLD], tc[0], tc[1], c[WHY_SETUP], c[WHY_FETCH],
-    );
+#[inline(always)]
+fn counting() -> bool {
+    cfg!(feature = "diagnostics") || crate::cardzones::times()
 }
 
 /// Diagnostics, since the last report, per host queue: the title's
@@ -214,33 +194,33 @@ pub(crate) fn report_card_waits(frames: f64) {
 /// of them those sent with work of the other queue the card may still run
 /// that the queue was not told to wait for, the waits for the other queue
 /// it was told by reason.
-#[cfg(feature = "diagnostics")]
 static COUNTS: [[std::sync::atomic::AtomicU64; 3 + WHYS]; 2] =
     [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3 + WHYS] }; 2];
 /// Diagnostics, since the last report, per host queue: of the submissions
 /// that were told to wait for [`WHY_UNTOLD`] by them, the textures
 /// `crate::host`'s `untold` found in the submissions, and those its
 /// `bracketed` found in the other queue's flights.
-#[cfg(feature = "diagnostics")]
 static UNTOLD: [[std::sync::atomic::AtomicU64; 2]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 2];
 /// Diagnostics, since the last report: the graphics queue's waits for
 /// [`WHY_UNTOLD`] asked by a send of the layer's, by the send's kind (the
 /// `SEND_` places).
-#[cfg(feature = "diagnostics")]
-static UNTOLD_SENDS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+static UNTOLD_SENDS: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 
 /// The kinds of the layer's sends to the graphics queue that go behind the
 /// compute flights (`crate::host::Host::graphics_send`): the readback
 /// objects' bytes, the texture events' uploads, the mip handles' copies,
 /// the uploads into title texture objects, the sends to copies in the
-/// card's memory with the card copies between host copies, and the tile
-/// mappings of reserved buffers taken out (`crate::sparse`).
+/// card's memory with the card copies between host copies, the tile
+/// mappings of reserved buffers taken out (`crate::sparse`), and the
+/// layer's passes over the picture the title presents (`crate::dlss::nr`,
+/// `crate::host::Host::run_own_over_picture`).
 pub(crate) const SEND_READBACK: usize = 0;
 pub(crate) const SEND_EVENT_TEXTURES: usize = 1;
 pub(crate) const SEND_MIP_HANDLES: usize = 2;
 pub(crate) const SEND_OBJECT_TEXTURES: usize = 3;
 pub(crate) const SEND_COPIES: usize = 4;
 pub(crate) const SEND_TILES: usize = 5;
+pub(crate) const SEND_LAYER_PASSES: usize = 6;
 
 /// Diagnostics, since the last report, per host queue: of its
 /// submissions against the flights of the other queue the card may still
@@ -248,82 +228,91 @@ pub(crate) const SEND_TILES: usize = 5;
 /// a texture the other touches, a range of a host copy the other touches,
 /// and the pairs that both name a copy of memory the GPU owns or a buffer
 /// object.
-#[cfg(feature = "diagnostics")]
 static UNORDERED: [[std::sync::atomic::AtomicU64; 3]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; 2];
 /// Diagnostics, since the last report: settles that waited for compute
 /// flights.
-#[cfg(feature = "diagnostics")]
 static SETTLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Diagnostics, since the last report, per host queue: title lists
 /// submitted again with no reset since their last submission; of them,
 /// those with a wait for earlier work; and those whose first submission
 /// did work besides (not run again).
-#[cfg(feature = "diagnostics")]
 static REPEATS: [[std::sync::atomic::AtomicU64; 3]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; 2];
 
 /// A title list is submitted to host queue `queue` again with no reset
 /// since; whether it holds a wait for earlier work, and whether its first
 /// submission did other work (diagnostics).
 pub(crate) fn repeated(queue: usize, syncs: bool, worked: bool) {
-    #[cfg(feature = "diagnostics")]
+    if !counting() {
+        return;
+    }
     for (i, on) in [true, syncs, worked].into_iter().enumerate() {
         if on {
             REPEATS[queue][i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = (queue, syncs, worked);
 }
 
-#[cfg(feature = "diagnostics")]
 fn count(queue: usize, at: usize) {
     COUNTS[queue][at].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// A submission is prepared for host queue `queue` (diagnostics).
+static LAST_COMPUTE_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+fn recent_compute(frame: u64, last: u64) -> bool {
+    frame.checked_sub(last).is_some_and(|age| age <= 4)
+}
+
+/// Expose the upload fence ahead of title work only while compute is active.
+pub(crate) fn split_async_prelude() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| async_compute() && !std::env::var("LARP_ASYNC_PRELUDE_SPLIT")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")))
+        && recent_compute(crate::frame::current(), LAST_COMPUTE_FRAME.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+#[test]
+fn async_prelude_requires_recent_compute() {
+    assert!(!recent_compute(0, u64::MAX));
+    assert!(recent_compute(0, 0));
+    assert!(recent_compute(12, 8));
+    assert!(!recent_compute(13, 8));
+}
+
+/// A submission is prepared for host queue `queue`.
 pub(crate) fn submitted(queue: usize) {
-    #[cfg(feature = "diagnostics")]
-    count(queue, 0);
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = queue;
+    if queue == COMPUTE {
+        LAST_COMPUTE_FRAME.store(crate::frame::current(), std::sync::atomic::Ordering::Relaxed);
+    }
+    if counting() {
+        count(queue, 0);
+    }
 }
 
 /// A submission's lists went to host queue `queue`; `beside`: the other
 /// queue had work the card may still run that this one was not told to
 /// wait for (diagnostics).
 pub(crate) fn sent(queue: usize, beside: bool) {
-    #[cfg(feature = "diagnostics")]
-    {
+    if counting() {
         count(queue, 1);
         if beside {
             count(queue, 2);
         }
     }
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = (queue, beside);
 }
 
 /// Host queue `queue` was told to wait for the other, for `why`
 /// (diagnostics).
 pub(crate) fn waited(queue: usize, why: usize) {
-    if crate::cardzones::times() && why < WHYS {
-        CARD_WAITS[queue][why].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if counting() {
+        count(queue, 3 + why);
     }
-    #[cfg(feature = "diagnostics")]
-    count(queue, 3 + why);
 }
 
 /// The textures `crate::host`'s `untold` and `bracketed` found for a
 /// submission to host queue `queue`; `waited`: the queue was told to wait
 /// for [`WHY_UNTOLD`] by them (diagnostics).
 pub(crate) fn untold_textures(queue: usize, found: [u32; 2], waited: bool) {
-    if waited && crate::cardzones::times() {
-        for (c, n) in CARD_UNTOLD_TEX[queue].iter().zip(found) {
-            c.fetch_add(u64::from(n), std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-    #[cfg(feature = "diagnostics")]
-    if waited {
+    if counting() && waited {
         for (c, n) in UNTOLD[queue].iter().zip(found) {
             c.fetch_add(u64::from(n), std::sync::atomic::Ordering::Relaxed);
         }
@@ -333,17 +322,16 @@ pub(crate) fn untold_textures(queue: usize, found: [u32; 2], waited: bool) {
 /// The graphics queue was told to wait for [`WHY_UNTOLD`] by a send of the
 /// layer's of `kind` (a `SEND_` place; diagnostics).
 pub(crate) fn untold_send(kind: usize) {
-    if crate::cardzones::times() && kind < 6 {
-        CARD_UNTOLD_SENDS[kind].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if counting() {
+        UNTOLD_SENDS[kind].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    #[cfg(feature = "diagnostics")]
-    UNTOLD_SENDS[kind].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// A settle waited while compute flights were in the air (diagnostics).
 pub(crate) fn settled() {
-    #[cfg(feature = "diagnostics")]
-    SETTLED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if counting() {
+        SETTLED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Pairs of a submission to host queue `queue` and flights of the other
@@ -352,12 +340,11 @@ pub(crate) fn settled() {
 /// both naming a copy of memory the GPU owns or a buffer object
 /// (diagnostics).
 pub(crate) fn unordered(queue: usize, pairs: [u64; 3]) {
-    #[cfg(feature = "diagnostics")]
-    for (c, n) in UNORDERED[queue].iter().zip(pairs) {
-        c.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    if counting() {
+        for (c, n) in UNORDERED[queue].iter().zip(pairs) {
+            c.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+        }
     }
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = (queue, pairs);
 }
 
 /// Kinds of the title's bottom-of-pipe writes ([`write`]): a value of 32
@@ -381,42 +368,46 @@ pub(crate) const WRITE_NO_LIST: usize = 7;
 /// `ExecuteCommandLists` and a fence signal: a list ending at a value
 /// write); waits for memory values met by a flight's write at a mark
 /// before the flight's end, and at its end.
-#[cfg(feature = "diagnostics")]
 static WRITES: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
 
 /// A bottom-of-pipe write of the title's, or what became of one (a
 /// `WRITE_` place; diagnostics).
 pub(crate) fn write(what: usize) {
-    #[cfg(feature = "diagnostics")]
-    WRITES[what].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = what;
+    if counting() {
+        WRITES[what].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// A submission to host queue `queue` was sent in one more group
 /// (diagnostics).
 pub(crate) fn marked(queue: usize) {
-    #[cfg(feature = "diagnostics")]
-    WRITES[8 + queue].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = queue;
+    if counting() {
+        WRITES[8 + queue].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// A wait for a memory value was met by the write of a flight in the air;
 /// `early`: from a mark before the flight's end (diagnostics).
 pub(crate) fn met_at(early: bool) {
-    #[cfg(feature = "diagnostics")]
-    WRITES[if early { 10 } else { 11 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = early;
+    if counting() {
+        WRITES[if early { 10 } else { 11 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// The diagnostics report's line of the bottom-of-pipe writes, per frame.
-#[cfg(feature = "diagnostics")]
 fn writes_line(frames: f64) {
     use std::sync::atomic::Ordering::Relaxed;
     let w = WRITES.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames);
-    tracing::debug!(
+    macro_rules! log_writes {
+        ($($arg:tt)*) => {
+            if crate::cardzones::times() {
+                tracing::info!($($arg)*);
+            } else {
+                tracing::debug!($($arg)*);
+            }
+        };
+    }
+    log_writes!(
         "  bottom-of-pipe writes of the title per frame: values of 32 bits {:.1}, of 64 bits {:.1}, the GPU clock \
          {:.1}, the system clock {:.1}; of the values, {:.1} at memory a value wait has named: their host list \
          ended there {:.1}, joined to the host list before with nothing between {:.1}, left to their flight's end \
@@ -439,7 +430,6 @@ fn writes_line(frames: f64) {
 }
 
 /// The diagnostics report's line, per frame.
-#[cfg(feature = "diagnostics")]
 pub(crate) fn line(frames: f64) {
     writes_line(frames);
     use std::sync::atomic::Ordering::Relaxed;
@@ -460,13 +450,23 @@ pub(crate) fn line(frames: f64) {
         )
     };
     let (untold_g, untold_k) = (untold(GRAPHICS), untold(COMPUTE));
-    tracing::debug!(
+    macro_rules! log_queues {
+        ($($arg:tt)*) => {
+            if crate::cardzones::times() {
+                tracing::info!($($arg)*);
+            } else {
+                tracing::debug!($($arg)*);
+            }
+        };
+    }
+    log_queues!(
         "  host queues per frame: graphics {:.1} submissions prepared, {:.1} sent with their lists, {:.1} of them \
          with compute work on the card they were not told to wait for; {:.1} waits for compute flights (the title's \
          value waits {:.1}, a texture or range both touch {:.1}, a send touching what a flight names {:.1}, could \
          not tell {:.1} ({untold_g}; of the waits, asked by the layer's sends: {:.1} readback objects' bytes, {:.1} \
          the texture events' uploads, {:.1} the mip handles' copies, {:.1} uploads into texture objects, {:.1} sends \
-         to copies in the card's memory and card copies, {:.1} tile mappings taken out), a title list's wait for \
+         to copies in the card's memory and card copies, {:.1} tile mappings taken out, {:.1} the layer's passes \
+         over the presented picture), a title list's wait for \
          earlier work {:.1}); {settled:.1} settles with compute flights in the air; compute {:.1} prepared, {:.1} \
          sent, {:.1} of them with graphics work on the card they were not told to wait for; {:.1} waits for the \
          graphics queue, each by what asked the furthest (the title's value waits {:.1}, the sends ahead of them \
@@ -493,6 +493,7 @@ pub(crate) fn line(frames: f64) {
         sends[SEND_OBJECT_TEXTURES],
         sends[SEND_COPIES],
         sends[SEND_TILES],
+        sends[SEND_LAYER_PASSES],
         why(g, WHY_SETUP),
         k[0],
         k[1],

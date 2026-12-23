@@ -7,14 +7,45 @@ const RETIRED: &[&str] = &[
     "adc5c689b0552cc2.mesh",
     "89a622617919c92a.mesh",
     "a6a6702e5c2a8ba9.mesh",
-    // R19: fixed with NVIDIA USER_ZERO (Other(266)) + [earlydepthstencil] on opaque 43e24028:
-    // "64ea0f3428db6a24.pixel", "6539386abadf88c7.pixel", "43e24028d4a1faef.pixel",
-    // "43fc2af1f70920f1.pixel", "456f02b52910aabc.pixel", "2d0cace65bc05bb2.pixel",
-    // "e732a8b4bea4c0dd.vertex", "f841ad74ec6e7367.mesh", "5bd95fdec765c0d6.mesh",
-    // R18: fixed with NVIDIA USER_ZERO (ud[2 + ud[3].w]): "1d7b30217b395cd8.vertex",
-    // R18: fixed with NVIDIA USER_ZERO (ud[2 + ud[3].w]): "23f70fe3863757dc.vertex",
-    // R18: fixed with NVIDIA USER_ZERO (ud[2 + ud[3].w]): "25ebc92075b62822.vertex",
-    // R18: fixed with NVIDIA USER_ZERO (ud[2 + ud[3].w]): "72c739b61097456d.vertex",
+    "b7a81f5b96f4ca93.mesh",
     // #663, #675: the 0.6.0 local light march leaves bright blocks in nightclub fog.
     "6697dff15287e544.compute",
 ];
+
+/// Issue #109 / #123 / #31 / #63 / #80: graphics-stage replacements retired until
+/// the #2811 NVIDIA `USER_ZERO` fix is wired into their `b0` reads. Opt-in via
+/// `VODKA_ENABLE_FIXED_REPLACEMENTS=1` once compiled with the dynamic `ud[5].x`
+/// `USER_ZERO` slot (`shader_replace::FIXED_USER_ZERO_INDEX`).
+pub(crate) const FIXED_WITH_USER_ZERO: &[&str] = &[
+    "64ea0f3428db6a24.pixel",
+    "6539386abadf88c7.pixel",
+    "43e24028d4a1faef.pixel",
+    "43fc2af1f70920f1.pixel",
+    "456f02b52910aabc.pixel",
+    "2d0cace65bc05bb2.pixel",
+    "e732a8b4bea4c0dd.vertex",
+    "1d7b30217b395cd8.vertex",
+    "23f70fe3863757dc.vertex",
+    "25ebc92075b62822.vertex",
+    "72c739b61097456d.vertex",
+    "f841ad74ec6e7367.mesh",
+    "5bd95fdec765c0d6.mesh",
+];
+
+pub(crate) fn fixed_replacements_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("VODKA_ENABLE_FIXED_REPLACEMENTS")
+            .ok()
+            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "on" | "ON"))
+    })
+}
+
+pub(crate) fn is_fixed_user_zero(hash: &str, stage: &str) -> bool {
+    FIXED_WITH_USER_ZERO.iter().any(|entry| {
+        entry
+            .strip_prefix(hash)
+            .and_then(|rest| rest.strip_prefix('.'))
+            == Some(stage)
+    })
+}
